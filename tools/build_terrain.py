@@ -37,11 +37,25 @@ JOBS = [
 ]
 
 
-def tiles(nx, ny):
+# Visual-only layers (realistic map view) also cover the southern strip of the drawn
+# boundary, which lies outside the playable GAME_BOUNDARY bbox above.
+VS = 47.630
+VIS_JOBS = [
+    ("roads",    ['way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|'
+                  'living_street|service|road|track)$"]'], 2, 2),
+    ("landuse",  ['way["landuse"~"^(farmland|meadow|grass|orchard|vineyard|farmyard|residential|cemetery|allotments)$"]',
+                  'relation["landuse"~"^(farmland|meadow|residential)$"]',
+                  'way["natural"~"^(scrub|grassland|wetland)$"]'], 2, 2),
+    ("southwood", ['way["natural"="wood"]', 'relation["natural"="wood"]', 'way["natural"="water"]',
+                   'way["waterway"~"^(river|canal|stream|ditch)$"]', 'way["building"]'], 1, 1),
+]
+
+
+def tiles(nx, ny, s=S, w=W, n=N, e=E):
     for i in range(ny):
         for j in range(nx):
-            yield (f"{S + (N - S) * i / ny:.5f},{W + (E - W) * j / nx:.5f},"
-                   f"{S + (N - S) * (i + 1) / ny:.5f},{W + (E - W) * (j + 1) / nx:.5f}")
+            yield (f"{s + (n - s) * i / ny:.5f},{w + (e - w) * j / nx:.5f},"
+                   f"{s + (n - s) * (i + 1) / ny:.5f},{w + (e - w) * (j + 1) / nx:.5f}")
 
 
 def overpass(query):
@@ -64,10 +78,16 @@ def overpass(query):
     raise SystemExit(f"All Overpass endpoints failed: {last}")
 
 
-def fetch_all(cache):
+def fetch_all(cache, jobs=None, bbox=None):
     results = []
-    for name, sel, nx, ny in JOBS:
-        for k, bb in enumerate(tiles(nx, ny)):
+    for name, sel, nx, ny in (jobs or JOBS):
+        if bbox:
+            tl = tiles(nx, ny, *bbox)
+        elif name == "southwood":
+            tl = tiles(nx, ny, VS, W, S, E)        # strip south of the gameplay bbox
+        else:
+            tl = tiles(nx, ny)
+        for k, bb in enumerate(tl):
             path = os.path.join(cache, f"{name}_{k}.json") if cache else None
             if path and os.path.exists(path):
                 results.append(json.load(open(path, encoding="utf-8")))
@@ -177,6 +197,58 @@ def build(results):
     }
 
 
+ROAD_CLASS = {  # 'p' paved main road, 'r' village/minor road, 't' dirt track
+    "motorway": "p", "trunk": "p", "primary": "p", "secondary": "p", "tertiary": "p",
+    "unclassified": "r", "residential": "r", "living_street": "r", "service": "r", "road": "r",
+    "track": "t",
+}
+
+
+def build_visual(results, gameplay):
+    """Extra layers for the realistic map view only — gameplay data stays untouched."""
+    nodes, ways, rels = {}, {}, {}
+    for d in results:
+        for el in d["elements"]:
+            if el["type"] == "node":
+                nodes[el["id"]] = (el["lat"], el["lon"])
+            elif el["type"] == "way":
+                if el.get("tags") or el["id"] not in ways:
+                    ways[el["id"]] = el
+            elif el["type"] == "relation":
+                rels[el["id"]] = el
+    pts_of = lambda w: [r6(nodes[n]) for n in w.get("nodes", []) if n in nodes]
+    in_game_bbox = lambda r: all(S <= p[0] <= N and W <= p[1] <= E for p in r)
+
+    roads, fields, buildings, viz_woods, viz_water, viz_rivers = [], [], [], [], [], []
+    for wid in sorted(ways):
+        el = ways[wid]; t = el.get("tags") or {}
+        p = pts_of(el)
+        if t.get("highway") in ROAD_CLASS and len(p) >= 2:
+            roads.append({"t": ROAD_CLASS[t["highway"]], "pts": p})
+        lu = t.get("landuse") or t.get("natural")
+        if lu in ("farmland", "meadow", "grass", "orchard", "vineyard", "farmyard", "residential",
+                  "cemetery", "allotments", "scrub", "grassland", "wetland") and len(p) >= 4:
+            fields.append({"t": lu, "ring": p})
+        if t.get("building") and len(p) >= 4:
+            buildings.append(p)
+        # southern strip: woods / water that the gameplay snapshot does not contain
+        if t.get("natural") == "wood" and len(p) >= 3 and not in_game_bbox(p):
+            viz_woods.append(p)
+        if t.get("natural") == "water" and len(p) >= 3 and not in_game_bbox(p):
+            viz_water.append(p)
+        ww = t.get("waterway")
+        if ww in ("river", "canal", "stream", "ditch") and len(p) >= 2 and not in_game_bbox(p):
+            viz_rivers.append({"pts": p, "major": ww in ("river", "canal")})
+    # de-duplicate buildings already present in the gameplay anchors bbox
+    seen = set(); bl = []
+    for b in buildings:
+        k = (b[0][0], b[0][1], len(b))
+        if k not in seen:
+            seen.add(k); bl.append(b)
+    return {"roads": roads, "fields": fields, "buildings": bl,
+            "vizWoods": viz_woods, "vizWater": viz_water, "vizRivers": viz_rivers}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cache", help="directory for raw Overpass tiles (reused if present)")
@@ -184,11 +256,23 @@ def main():
     a = ap.parse_args()
     if a.cache:
         os.makedirs(a.cache, exist_ok=True)
-    data = build(fetch_all(a.cache))
+    base = fetch_all(a.cache)
+    data = build(base)
+    vis_results = fetch_all(a.cache, VIS_JOBS[:2], (VS, W, N, E)) + fetch_all(a.cache, VIS_JOBS[2:])
+    # buildings from the gameplay query also feed the realistic view
+    vis_results += [d for d in base if any(e.get("tags", {}).get("building") for e in d["elements"])]
+    v = build_visual(vis_results, data)
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(data, f, separators=(",", ":"))
+    # visual layers go to a separate file, fetched only when the realistic view is shown
+    vis_out = os.path.join(os.path.dirname(a.out), "terrain-vis.json")
+    with open(vis_out, "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "attribution": data["attribution"], "osmBase": data["osmBase"], **v}, f, separators=(",", ":"))
+    print(f"wrote {os.path.normpath(vis_out)} ({os.path.getsize(vis_out) // 1024} KB)")
     print(f"wrote {os.path.normpath(a.out)}: {len(data['polys'])} woods, {len(data['wPolys'])} water, "
-          f"{len(data['rLines'])} waterways, {len(data['bSegs'])} bridge segs, {len(data['anchors'])} anchors "
+          f"{len(data['rLines'])} waterways, {len(data['bSegs'])} bridge segs, {len(data['anchors'])} anchors; "
+          f"visual: {len(v['roads'])} roads, {len(v['fields'])} fields, {len(v['buildings'])} buildings, "
+          f"{len(v['vizWoods'])}+{len(v['vizWater'])} south woods/water "
           f"({os.path.getsize(a.out) // 1024} KB, OSM base {data['osmBase']})")
 
 

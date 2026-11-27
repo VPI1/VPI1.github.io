@@ -11,25 +11,29 @@
     body { font-family: monospace; background: #1c2232; }
     #map { width: 100vw; height: 100vh; }
 
-    .soldier-marker {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border-radius: 50%;
-      font-size: 11px;
-      font-weight: 900;
-      color: #fff;
-      text-shadow: 0 1px 3px rgba(0,0,0,0.9);
-      box-shadow: 0 2px 8px rgba(0,0,0,0.7), 0 0 0 2px rgba(255,255,255,0.15);
-      cursor: pointer;
-      transition: transform 0.15s, box-shadow 0.15s;
-    }
-    .soldier-marker:hover {
-      transform: scale(1.2);
-      box-shadow: 0 4px 14px rgba(0,0,0,0.8), 0 0 0 2px rgba(255,255,255,0.35);
-    }
-    .blue-marker { background: radial-gradient(circle at 35% 35%, #42a5f5, #0d47a1); border: 2px solid #90caf9; }
-    .red-marker  { background: radial-gradient(circle at 35% 35%, #ef5350, #7f0000); border: 2px solid #ef9a9a; }
+    /* ── Unit tokens: top-down silhouette on a side-coloured disc ── */
+    #map { --us: 1; }
+    .u-wrap { position: relative; width: 44px; height: 56px; transform: scale(var(--us)); transform-origin: 22px 22px; }
+    .soldier-marker { position: absolute; left: 2px; top: 2px; width: 40px; height: 40px; border-radius: 50%;
+      cursor: pointer; transition: transform .15s, box-shadow .15s; filter: drop-shadow(0 2px 3px rgba(0,0,0,.55)); }
+    .soldier-marker:hover { transform: scale(1.12); }
+    .soldier-marker > svg { position: absolute; inset: 0; width: 40px; height: 40px; overflow: visible; pointer-events: none; }
+    .soldier-marker .veh-hdg, .soldier-marker .veh-gun { transition: transform .3s linear; }
+    .u-cnt { position: absolute; right: -4px; bottom: -3px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px;
+      font: 800 9.5px/14px system-ui, 'Segoe UI', sans-serif; color: #fff; text-align: center;
+      border: 1px solid rgba(255,255,255,.6); box-shadow: 0 1px 3px rgba(0,0,0,.8); pointer-events: none; }
+    .u-lbl { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); font: 700 7.5px/1 Consolas, monospace;
+      letter-spacing: .7px; color: #e9eef3; background: rgba(8,12,20,.74); padding: 2px 4px 1px; border-radius: 3px;
+      white-space: nowrap; pointer-events: none; }
+    .u-mangal { position: absolute; top: -5px; right: -7px; background: #ff9500; color: #000; font: 900 7px/1 sans-serif;
+      padding: 1px 3px; border-radius: 2px; pointer-events: none; }
+    .u-manual { box-shadow: 0 0 0 2px #00e5ff, 0 0 16px 5px rgba(0,229,255,.55) !important; }
+    /* drone / convoy markers */
+    @keyframes rotorSpin { to { transform: rotate(360deg); } }
+    .rotor { transform-box: fill-box; transform-origin: center; animation: rotorSpin .25s linear infinite; }
+    /* movement routes: dark casing + amber line + animated direction flow */
+    .route-flow { animation: routeFlow 0.9s linear infinite; }
+    @keyframes routeFlow { to { stroke-dashoffset: -16; } }
     /* Admin mode: force all unit markers visible regardless of fog-of-war */
     body.admin-mode .leaflet-marker-icon { display: block !important; }
 
@@ -80,8 +84,8 @@
     #login-err { font-size: 11px; color: #ef9a9a; letter-spacing: 1px; min-height: 16px; }
 
     .soldier-marker.selected {
-      box-shadow: 0 0 0 3px #fff, 0 0 12px 4px rgba(255,255,255,0.6);
-      transform: scale(1.15);
+      box-shadow: 0 0 0 2px #fff, 0 0 14px 4px rgba(255,255,255,0.55);
+      transform: scale(1.12);
     }
     #status {
       position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
@@ -129,12 +133,8 @@
     /* section label */
     .psec { font-size:9px; letter-spacing:1.1px; text-transform:uppercase; color:#8ab0d0; font-weight:700; margin:12px 0 5px; }
     .psec:first-child { margin-top:0; }
-    /* fort badge inside Leaflet marker (no position:relative needed — Leaflet el is already absolute) */
-.fort-badge { position: absolute !important; top: -6px; left: -6px; background: #ffd54f;
-  color: #000; font-size: 7px; font-weight: 900; padding: 1px 3px; border-radius: 2px;
-  line-height: 1; white-space: nowrap; pointer-events: none; z-index: 1; }
-/* fortification indicator on marker */
-    .fort-badge { position:absolute; top:-7px; right:-4px;
+    /* fortification indicator on the unit token */
+    .fort-badge { position:absolute; top:-7px; left:-6px;
       font-size:8px; background:rgba(100,60,10,0.92); color:#ffd54f; border-radius:3px;
       padding:1px 4px; white-space:nowrap; pointer-events:none; z-index:10; letter-spacing:.3px;
       border:1px solid rgba(255,213,79,0.4); box-shadow:0 1px 4px rgba(0,0,0,0.6); }
@@ -362,6 +362,7 @@ function loadFirebaseSDK(cb) {
   <div style="position:relative;display:inline-block;">
     <button class="tb-btn" id="elev-btn" onclick="toggleMapDropdown()" title="Switch map layer">🗺 HYB</button>
     <div id="elev-dropdown" style="display:none;position:absolute;bottom:100%;left:0;z-index:2100;background:#1c2130;border:1px solid #3a4255;border-radius:7px;box-shadow:0 -4px 16px #0009;min-width:140px;padding:4px 0;margin-bottom:3px;">
+      <div class="elev-dd-item" data-mode="realistic" onclick="setMapMode('realistic')">🌳 Realistic</div>
       <div class="elev-dd-item" data-mode="terrain"   onclick="setMapMode('terrain')">🌿 Terrain</div>
       <div class="elev-dd-item" data-mode="hybrid"    onclick="setMapMode('hybrid')">🗺 Hybrid</div>
       <div class="elev-dd-item" data-mode="satellite" onclick="setMapMode('satellite')">🛰 Satellite</div>
@@ -619,7 +620,7 @@ const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png
 let mapMode = 'hybrid';
 hybridLayer.addTo(map);
 
-const MAP_MODE_LABELS = { terrain: '🌿 TER', hybrid: '🗺 HYB', satellite: '🛰 SAT', elevation: '⛰ ELV', osm: '🗺 OSM' };
+const MAP_MODE_LABELS = { realistic: '🌳 REAL', terrain: '🌿 TER', hybrid: '🗺 HYB', satellite: '🛰 SAT', elevation: '⛰ ELV', osm: '🗺 OSM' };
 const MAP_MODE_LAYERS = { hybrid: hybridLayer, satellite: satelliteLayer, elevation: elevationLayer, osm: osmLayer };
 
 function toggleMapDropdown() {
@@ -653,6 +654,10 @@ function setMapMode(mode) {
   } else if (prev === 'terrain') {
     if (map.hasLayer(terrainMaskLayer)) map.removeLayer(terrainMaskLayer);
     if (mode !== 'osm' && map.hasLayer(osmLayer)) map.removeLayer(osmLayer);
+  } else if (prev === 'realistic') {
+    map.removeLayer(realisticLayer);
+    if (map.hasLayer(terrainMaskLayer)) map.removeLayer(terrainMaskLayer);
+    if (!map.hasLayer(terrainViewLayer)) terrainViewLayer.addTo(map);
   } else {
     map.removeLayer(MAP_MODE_LAYERS[prev]);
   }
@@ -665,11 +670,19 @@ function setMapMode(mode) {
     if (!map.hasLayer(terrainViewLayer)) terrainViewLayer.addTo(map);
     if (terrainMaskLayer && Object.keys(terrainMaskLayer._layers ?? {}).length)
       terrainMaskLayer.addTo(map);
+  } else if (mode === 'realistic') {
+    // procedural top-down rendering replaces the flat terrain overlay
+    realisticLayer.addTo(map);
+    if (map.hasLayer(terrainViewLayer)) map.removeLayer(terrainViewLayer);
+    if (terrainMaskLayer && Object.keys(terrainMaskLayer._layers ?? {}).length) terrainMaskLayer.addTo(map);
+    rvLoadVis();
   } else {
     if (!map.hasLayer(MAP_MODE_LAYERS[mode])) MAP_MODE_LAYERS[mode].addTo(map);
   }
   // ── UI ───────────────────────────────────────────────────────────────────
   document.getElementById('elev-btn').textContent = MAP_MODE_LABELS[mode];
+  try { localStorage.setItem('map_mode', mode); } catch (_) {}
+  terrainMaskLayer?.eachLayer(l => l.setStyle?.(terrainMaskStyle(mode)));
   document.getElementById('elev-btn').classList.toggle('ruler-on', mode === 'elevation');
   const isLight = mode === 'elevation' || mode === 'osm' || mode === 'terrain';
   gameBoundaryLayer.setStyle({ color: isLight ? '#222' : '#e0e0e0', opacity: isLight ? 0.9 : 0.75 });
@@ -689,7 +702,8 @@ const OVERPASS_ENDPOINTS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ];
-const _nextFrame = () => new Promise(r => requestAnimationFrame(r));
+// next paint, or 60 ms if the tab is hidden (hidden tabs pause animation frames entirely)
+const _nextFrame = () => new Promise(r => { requestAnimationFrame(() => r()); setTimeout(r, 60); });
 const _setLoadingText = s => { const el = document.getElementById('loading-text'); if (el) el.textContent = s; };
 
 async function _fetchWithTimeout(url, opts, ms) {
@@ -1164,37 +1178,187 @@ const VEHICLE_CREW_ROLES = {
   apc:  ['commander', 'driver'],
 };
 
+// ── Unit icons ────────────────────────────────────────────────
+// Top-down silhouettes drawn in SVG (48×48 user units) on a side-coloured disc.
+// Vehicles have two layers — hull (.veh-hdg) and turret (.veh-gun) — rotated to
+// the unit's heading and gun bearing by applyUnitOrientation().
+const UNIT_SIDE_STYLE = {
+  blue: { ring: '#4da3ff', disc: 'rgba(10,34,72,0.66)', badge: '#1d6ad6' },
+  red:  { ring: '#ff5b50', disc: 'rgba(76,14,14,0.66)', badge: '#c9342b' },
+};
+const UNIT_TAG = { infantry: 'INF', mortar: 'MORTAR', mavic: 'UAV', fpv: 'FPV', artillery: 'ARTY', tank: 'TANK', ifv: 'IFV', apc: 'APC' };
+const _UC = { olive: '#5a6838', oliveD: '#3a4421', oliveL: '#7c8b51', turret: '#66763f', helmet: '#3d4828',
+              line: '#12170a', track: '#23241e', tread: '#3d3e35', gun: '#2f3424', wheel: '#1b1c18' };
+// turret pivot (as % of the 48-unit box) per vehicle
+const _TURRET_ORIGIN = { tank: '50% 50%', ifv: '50% 45.8%', apc: '50% 41.7%' };
+
+function _svgSoldier(x, y, rot = 0, s = 1) {
+  return `<g transform="translate(${x} ${y}) rotate(${rot}) scale(${s})">
+    <ellipse cy=".7" rx="4.5" ry="2.6" fill="${_UC.olive}" stroke="${_UC.line}" stroke-width=".7"/>
+    <rect x="1.7" y="-6.4" width="1.1" height="6.2" rx=".4" fill="#1b1b18"/>
+    <circle r="2.45" fill="${_UC.helmet}" stroke="${_UC.line}" stroke-width=".7"/>
+    <circle cx="-.7" cy="-.8" r=".85" fill="#71804a"/></g>`;
+}
+function _svgQuad(cx, cy, s, armCol, payload, spin = false) {
+  const d = 10 * s, r = 6.2 * s;
+  const rotor = (x, y) => `<circle cx="${x}" cy="${y}" r="${r}" fill="rgba(215,225,235,.16)" stroke="rgba(225,235,245,.55)" stroke-width=".7"/>
+    <g${spin ? ' class="rotor"' : ''}><rect x="${x - r * .9}" y="${y - .5}" width="${r * 1.8}" height="1" rx=".5" fill="rgba(235,240,245,.7)"/></g>
+    <circle cx="${x}" cy="${y}" r="${1.5 * s}" fill="#0e0f10"/>`;
+  return `<line x1="${cx - d}" y1="${cy - d}" x2="${cx + d}" y2="${cy + d}" stroke="${armCol}" stroke-width="${2.6 * s}" stroke-linecap="round"/>
+    <line x1="${cx + d}" y1="${cy - d}" x2="${cx - d}" y2="${cy + d}" stroke="${armCol}" stroke-width="${2.6 * s}" stroke-linecap="round"/>
+    ${rotor(cx - d, cy - d)}${rotor(cx + d, cy - d)}${rotor(cx - d, cy + d)}${rotor(cx + d, cy + d)}
+    <rect x="${cx - 4.5 * s}" y="${cy - 7 * s}" width="${9 * s}" height="${14 * s}" rx="${3 * s}" fill="#383c42" stroke="#121417" stroke-width=".7"/>
+    <rect x="${cx - 3 * s}" y="${cy - 5 * s}" width="${6 * s}" height="${4 * s}" rx="${1.2 * s}" fill="#4a5058"/>
+    ${payload ? `<rect x="${cx - 2 * s}" y="${cy - 1 * s}" width="${4 * s}" height="${9 * s}" rx="${1.6 * s}" fill="#6d5a2c" stroke="#1a1408" stroke-width=".6"/>
+                 <circle cx="${cx}" cy="${cy + 8 * s}" r="${1.4 * s}" fill="#c0392b"/>`
+              : `<circle cx="${cx}" cy="${cy - 8.5 * s}" r="${2.4 * s}" fill="#0f1113" stroke="#59c9ff" stroke-width=".8"/>`}
+    <circle cx="${cx - 3 * s}" cy="${cy + 6 * s}" r=".7" fill="#ff3b30"/><circle cx="${cx + 3 * s}" cy="${cy + 6 * s}" r=".7" fill="#34c759"/>`;
+}
+function _svgTreads(x, y, w, h) {
+  let s = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.4" fill="${_UC.track}" stroke="${_UC.line}" stroke-width=".6"/>`;
+  for (let ty = y + 1.4; ty < y + h - .8; ty += 2.3) s += `<line x1="${x + .4}" y1="${ty}" x2="${x + w - .4}" y2="${ty}" stroke="${_UC.tread}" stroke-width=".8"/>`;
+  return s;
+}
+// Static (non-rotating) artwork for infantry-type roles
+function _unitArt(role, count) {
+  if (role === 'infantry') {
+    const F = [[[24, 24]], [[19, 25], [29, 25]], [[24, 17], [17, 28], [31, 28]],
+               [[24, 15], [16, 25], [32, 25], [24, 33]], [[24, 14], [15.5, 21], [32.5, 21], [18, 32], [30, 32]]];
+    const n = Math.max(1, Math.min(5, count || 1));
+    return F[n - 1].map(([x, y], i) => _svgSoldier(x, y, (i % 2 ? 8 : -8) * (i ? 1 : 0), 1.12)).join('');
+  }
+  if (role === 'mortar') {
+    return `<ellipse cx="24" cy="28" rx="5.2" ry="3.3" fill="#2c3125" stroke="${_UC.line}" stroke-width=".7"/>
+      <line x1="24" y1="17.5" x2="19" y2="24" stroke="#262a22" stroke-width="1.3"/><line x1="24" y1="17.5" x2="29" y2="24" stroke="#262a22" stroke-width="1.3"/>
+      <line x1="24" y1="28" x2="24" y2="8.5" stroke="#2b3026" stroke-width="3.4" stroke-linecap="round"/>
+      <circle cx="24" cy="8.5" r="1.1" fill="#0b0c0a"/>
+      <rect x="30" y="27" width="6" height="3.6" rx=".6" fill="#6b5a2e" stroke="${_UC.line}" stroke-width=".6"/>
+      ${_svgSoldier(15, 33, 18)}${_svgSoldier(33.5, 34, -15)}`;
+  }
+  if (role === 'artillery') {
+    return `<line x1="24" y1="27" x2="12.5" y2="42" stroke="#414c27" stroke-width="3" stroke-linecap="round"/>
+      <line x1="24" y1="27" x2="35.5" y2="42" stroke="#414c27" stroke-width="3" stroke-linecap="round"/>
+      <line x1="24" y1="27" x2="24" y2="44" stroke="#414c27" stroke-width="3" stroke-linecap="round"/>
+      <rect x="15.2" y="21.5" width="3" height="8" rx="1" fill="${_UC.wheel}"/><rect x="29.8" y="21.5" width="3" height="8" rx="1" fill="${_UC.wheel}"/>
+      <rect x="18" y="22.5" width="12" height="6.5" rx="1.6" fill="${_UC.olive}" stroke="${_UC.line}" stroke-width=".7"/>
+      <path d="M16 20.5 L32 20.5 L31 23.6 L17 23.6 Z" fill="${_UC.oliveL}" stroke="${_UC.line}" stroke-width=".6"/>
+      <line x1="24" y1="22" x2="24" y2="4" stroke="${_UC.gun}" stroke-width="3.2"/>
+      <rect x="21.7" y="2.4" width="4.6" height="3.4" rx=".8" fill="#262a1d" stroke="${_UC.line}" stroke-width=".5"/>
+      ${_svgSoldier(11.5, 25, 25, .9)}${_svgSoldier(36.5, 25, -25, .9)}`;
+  }
+  if (role === 'mavic') return _svgQuad(24, 24, 1, '#2a2d31', false);
+  if (role === 'fpv') {
+    return `${_svgQuad(24, 16.5, .62, '#202326', true)}
+      <line x1="31" y1="36" x2="35" y2="27" stroke="#1b1b18" stroke-width=".9"/><circle cx="35" cy="27" r="1" fill="#c0392b"/>
+      ${_svgSoldier(17, 35, -6)}${_svgSoldier(30, 36, 6)}
+      <rect x="14.6" y="32.3" width="4.8" height="1.6" rx=".7" fill="#111" opacity=".85"/>`;
+  }
+  return '';
+}
+// Vehicle hull (rotates with heading)
+function _vehHull(role, mangal) {
+  let s = '';
+  if (role === 'tank') {
+    s = `${_svgTreads(11.2, 6.5, 5.6, 36)}${_svgTreads(31.2, 6.5, 5.6, 36)}
+      <rect x="15.6" y="7.6" width="16.8" height="34" rx="1.6" fill="${_UC.olive}" stroke="${_UC.line}" stroke-width=".8"/>
+      <path d="M15.6 7.6 L32.4 7.6 L31.4 13 L16.6 13 Z" fill="${_UC.oliveL}" stroke="${_UC.line}" stroke-width=".5"/>
+      <rect x="18" y="33" width="12" height="6.6" rx=".8" fill="${_UC.oliveD}"/>
+      <path d="M19 34.6 H29 M19 36.3 H29 M19 38 H29" stroke="#2a3117" stroke-width=".7"/>
+      <circle cx="18.6" cy="41" r="1.5" fill="${_UC.oliveD}" stroke="${_UC.line}" stroke-width=".5"/><circle cx="29.4" cy="41" r="1.5" fill="${_UC.oliveD}" stroke="${_UC.line}" stroke-width=".5"/>`;
+  } else if (role === 'ifv') {
+    s = `${_svgTreads(12.4, 11, 4.8, 31)}${_svgTreads(30.8, 11, 4.8, 31)}
+      <path d="M16.2 13.5 L24 6.4 L31.8 13.5 L31.8 41.6 L16.2 41.6 Z" fill="${_UC.olive}" stroke="${_UC.line}" stroke-width=".8"/>
+      <path d="M18 13 L24 8.2 L30 13" fill="none" stroke="${_UC.oliveL}" stroke-width="1.1"/>
+      <rect x="17.6" y="37.3" width="5.8" height="4" rx=".6" fill="${_UC.oliveD}" stroke="${_UC.line}" stroke-width=".5"/>
+      <rect x="24.6" y="37.3" width="5.8" height="4" rx=".6" fill="${_UC.oliveD}" stroke="${_UC.line}" stroke-width=".5"/>
+      <rect x="18" y="29.5" width="4.4" height="5.4" rx=".8" fill="${_UC.oliveD}"/><rect x="25.6" y="29.5" width="4.4" height="5.4" rx=".8" fill="${_UC.oliveD}"/>`;
+  } else if (role === 'apc') {
+    for (const y of [10.5, 17.5, 27, 34]) s += `<rect x="12" y="${y}" width="3.6" height="5.6" rx="1.6" fill="${_UC.wheel}"/><rect x="32.4" y="${y}" width="3.6" height="5.6" rx="1.6" fill="${_UC.wheel}"/>`;
+    s += `<path d="M18 6.6 L30 6.6 L33 12 L33 40 L30 43.4 L18 43.4 L15 40 L15 12 Z" fill="${_UC.olive}" stroke="${_UC.line}" stroke-width=".8"/>
+      <path d="M17 10 L31 10" stroke="${_UC.oliveL}" stroke-width="1.4"/>
+      <rect x="18.5" y="31" width="11" height="8" rx="1" fill="${_UC.oliveD}"/>
+      <path d="M19.5 33 H28.5 M19.5 35 H28.5 M19.5 37 H28.5" stroke="#2a3117" stroke-width=".6"/>`;
+  }
+  if (mangal) s += `<rect x="9" y="3.5" width="30" height="42" rx="3" fill="none" stroke="#ff9500" stroke-width=".9" stroke-dasharray="2 1.6" opacity=".95"/>`;
+  return s;
+}
+// Vehicle turret + gun (rotates with gun bearing)
+function _vehTurret(role) {
+  if (role === 'tank') {
+    let era = '';
+    for (const [x, y] of [[18.6, 18.6], [21.2, 17.4], [24.4, 17.4], [27, 18.6]]) era += `<rect x="${x}" y="${y}" width="2.4" height="1.9" rx=".3" fill="#4d5930" stroke="${_UC.line}" stroke-width=".35"/>`;
+    return `<rect x="23.1" y="-3" width="1.8" height="21" rx=".6" fill="${_UC.gun}" stroke="${_UC.line}" stroke-width=".45"/>
+      <rect x="22.6" y="5" width="2.8" height="3.4" rx=".7" fill="#262a1c"/>
+      <path d="M18 21.5 Q18 17.2 24 16.6 Q30 17.2 30 21.5 L30 27.5 Q29.6 31.4 24 31.6 Q18.4 31.4 18 27.5 Z" fill="${_UC.turret}" stroke="${_UC.line}" stroke-width=".8"/>
+      ${era}<circle cx="21.4" cy="25.5" r="1.9" fill="${_UC.oliveD}" stroke="${_UC.line}" stroke-width=".5"/>
+      <circle cx="26.8" cy="27" r="1.5" fill="${_UC.oliveD}" stroke="${_UC.line}" stroke-width=".5"/>`;
+  }
+  if (role === 'ifv') {
+    return `<rect x="23.4" y="1.5" width="1.2" height="17" fill="#25291c"/>
+      <circle cx="24" cy="22" r="5.3" fill="${_UC.turret}" stroke="${_UC.line}" stroke-width=".8"/>
+      <rect x="27.2" y="15.5" width="1.8" height="6.5" rx=".6" fill="#4a552c" stroke="${_UC.line}" stroke-width=".4"/>
+      <circle cx="22.4" cy="23.4" r="1.4" fill="${_UC.oliveD}"/>`;
+  }
+  if (role === 'apc') {
+    return `<rect x="23.4" y="3" width="1.2" height="14" fill="#25291c"/>
+      <circle cx="24" cy="20" r="4.4" fill="${_UC.turret}" stroke="${_UC.line}" stroke-width=".8"/>
+      <circle cx="24" cy="21" r="1.2" fill="${_UC.oliveD}"/>`;
+  }
+  return '';
+}
+
 function soldierIcon(side, count, role = '', mangalHp = null) {
-  const sz     = count >= 4 ? 32 : 26;
-  const cls    = side === 'blue' ? 'blue-marker' : 'red-marker';
-  const lbl    = role ? ROLES[role]?.label ?? role : '';
-  const sym    = ROLE_SYMBOLS[role] ?? '';
-  const accent = (ROLE_ACCENT[role]?.[side]) ?? (side === 'blue' ? '#90caf9' : '#ef9a9a');
-  const innerHtml = sym
-    ? `<span style="font-size:${sz < 30 ? 9 : 11}px;line-height:1;display:block;color:${accent};margin-bottom:-1px">${sym}</span><span style="font-size:${sz < 30 ? 10 : 12}px;font-weight:700;line-height:1">${count}</span>`
-    : `${count}`;
-  const _mangalBorder = mangalHp > 0 ? `;outline:2px dashed #ff9500;outline-offset:2px` : '';
-  const _mangalBadge = mangalHp > 0
-    ? `<div style="position:absolute;top:-6px;right:-8px;background:#ff9500;color:#000;font-size:7px;font-weight:900;padding:1px 3px;border-radius:2px;line-height:1;min-width:14px;text-align:center">⧦${mangalHp}</div>`
-    : '';
-  const _vhdg = VEHICLE_GUN[role] ? `<div class="veh-hdg" style="position:absolute;top:-${sz+5}px;left:50%;transform:translateX(-50%) rotate(0deg);font-size:${sz<30?9:11}px;color:${accent};pointer-events:none;line-height:1;text-shadow:0 1px 2px #000">▲</div>` : '';
-  const _vgun = VEHICLE_GUN[role] ? `<div class="veh-gun" style="position:absolute;top:50%;left:50%;width:${Math.round(sz*0.65)}px;height:2px;background:${accent};transform-origin:0 50%;transform:translate(0,-1px) rotate(-90deg);pointer-events:none;opacity:0.9;border-radius:1px;box-shadow:0 0 2px ${accent}88"></div>` : '';
+  const st = UNIT_SIDE_STYLE[side] ?? UNIT_SIDE_STYLE.blue;
+  const isVeh = !!VEHICLE_GUN[role];
+  const disc = `<circle cx="24" cy="24" r="22.6" fill="${st.disc}" stroke="${st.ring}" stroke-width="1.8"/>
+    <circle cx="24" cy="24" r="20.4" fill="none" stroke="rgba(255,255,255,.12)" stroke-width=".8"/>`;
+  const layers = isVeh
+    ? `<svg viewBox="0 0 48 48">${disc}</svg>
+       <svg class="veh-hdg" viewBox="0 0 48 48">${_vehHull(role, mangalHp > 0)}</svg>
+       <svg class="veh-gun" viewBox="0 0 48 48" style="transform-origin:${_TURRET_ORIGIN[role] ?? '50% 50%'}">${_vehTurret(role)}</svg>`
+    : `<svg viewBox="0 0 48 48">${disc}${_unitArt(role, count)}</svg>`;
+  const tag = UNIT_TAG[role] ?? (ROLES[role]?.label ?? role ?? '').toUpperCase();
   return L.divIcon({
     className: '',
-    html: `<div style="display:flex;flex-direction:column;align-items:center;gap:1px">
-      <div style="position:relative;display:inline-block">
-        ${_vhdg}
-        ${_vgun}
-        <div class="soldier-marker ${cls}" style="width:${sz}px;height:${sz}px;display:flex;flex-direction:column;align-items:center;justify-content:center;border-color:${accent};box-shadow:0 0 0 1px ${accent}44${_mangalBorder}">${innerHtml}</div>
-        ${_mangalBadge}
-      </div>
-      ${lbl ? `<div style="font-size:8px;font-weight:700;color:#fff;text-shadow:0 1px 3px #000;white-space:nowrap;letter-spacing:.2px">${lbl}</div>` : ''}
-    </div>`,
-    iconSize: [sz + (mangalHp > 0 ? 8 : 0), sz + (lbl ? 13 : 0)],
-    iconAnchor: [(sz + (mangalHp > 0 ? 8 : 0))/2, sz/2],
-    popupAnchor: [0, -sz/2 - 4]
+    html: `<div class="u-wrap"><div class="soldier-marker u-${side}" title="${ROLES[role]?.label ?? role}">${layers}
+        <div class="u-cnt" style="background:${st.badge}">${count}</div>
+        ${mangalHp > 0 ? `<div class="u-mangal">⧦${mangalHp}</div>` : ''}
+      </div>${tag ? `<div class="u-lbl">${tag}</div>` : ''}</div>`,
+    iconSize: [44, 56],
+    iconAnchor: [22, 22],
+    popupAnchor: [0, -24],
   });
 }
+
+// Rotate a vehicle's hull/turret layers to its current heading and gun bearing
+function applyUnitOrientation(m) {
+  if (!VEHICLE_GUN[m._role]) return;
+  const el = m.getElement(); if (!el) return;
+  const h = m._heading ?? 0;
+  const hull = el.querySelector('.veh-hdg'), gun = el.querySelector('.veh-gun');
+  if (hull) hull.style.transform = `rotate(${h}deg)`;
+  if (gun) gun.style.transform = `rotate(${m._turretHdg ?? h}deg)`;
+}
+// setIcon() replaces the marker's DOM — restore everything that lives on it
+function _restoreUnitDom(m) {
+  applyUnitOrientation(m);
+  if ((m._fortLevel ?? 0) > 0) updateFortBadge(m);
+  if ((m._suppressedUntil ?? 0) > Date.now()) showSuppressedRing(m);
+  const el = m.getElement(); if (!el) return;
+  if (selectedMarkers.has(m)) el.style.setProperty('outline', '2px solid #ffeb3b');
+  if (m === activeMarker && drawMode) el.querySelector('.soldier-marker')?.classList.add('selected');
+  if (typeof manualCtl !== 'undefined' && manualCtl?.unit === m) el.querySelector('.soldier-marker')?.classList.add('u-manual');
+  // never let an icon refresh reveal an unspotted enemy
+  if (m._side !== userSide && !_adminAuthed && !((m._spottedUntil ?? 0) > Date.now())) el.style.display = 'none';
+}
+// Token size follows zoom so units read at a glance when zoomed out and look in scale when zoomed in
+function updateUnitScale() {
+  const z = map.getZoom();
+  const s = z <= 11 ? 0.7 : z <= 12 ? 0.8 : z <= 13 ? 0.9 : z <= 14 ? 1 : z <= 15 ? 1.12 : z <= 16 ? 1.28 : z <= 17 ? 1.5 : 1.75;
+  map.getContainer().style.setProperty('--us', s);
+}
+map.on('zoomend', updateUnitScale);
+updateUnitScale();
 
 // ── globals ───────────────────────────────────────────────────
 let TIME_SCALE = 1;   // real-time: 1 game second = 1 real second
@@ -1404,7 +1568,8 @@ function mavicSpotProb(scanCentrePos, targetPos, targetUnit) {
   const terrainCover = terrain === 'forest' ? 0.22 : terrain === 'urban' ? 0.48 : 1.00;
   const unitAtPos = targetUnit ?? allMarkers.find(m => segMeters(markerPos(m), targetPos) < 20);
   const fortDetCover = 1 - (FORT_COVER.detection[unitAtPos?._fortLevel ?? 0] ?? 0);
-  return Math.min(0.95, basePct * terrainCover * fortDetCover * weatherFactor);
+  const proneCover = unitAtPos?._prone ? 0.6 : 1; // a soldier lying in cover is harder to pick out
+  return Math.min(0.95, basePct * terrainCover * fortDetCover * proneCover * weatherFactor);
 }
 
 // Legacy terrain multiplier used only for infantry visual detection
@@ -1815,18 +1980,20 @@ function updateFortPositionVisibility() {
 // ── fog of war ────────────────────────────────────────────────
 const ghostMarkers = new Map(); // real marker → ghost L.marker
 
+// Last-known-position marker: faded silhouette with a dashed amber ring
 function soldierIconGhost(side, count, role) {
-  const sz = count >= 4 ? 32 : 26;
-  const cls = side === 'blue' ? 'blue-marker' : 'red-marker';
-  const lbl = ROLES[role]?.label ?? role;
+  const isVeh = !!VEHICLE_GUN[role];
+  const art = isVeh ? `${_vehHull(role, false)}${_vehTurret(role)}` : _unitArt(role, count);
+  const tag = UNIT_TAG[role] ?? role;
   return L.divIcon({
     className: '',
-    html: `<div class="ghost-marker" style="display:flex;flex-direction:column;align-items:center;gap:1px">
-      <div class="soldier-marker ${cls}" style="width:${sz}px;height:${sz}px;opacity:0.72;outline:2px dashed #ffa726;outline-offset:2px">?</div>
-      ${lbl ? `<div style="font-size:8px;font-weight:700;color:#ffa726;text-shadow:0 1px 3px #000;white-space:nowrap">${count} ${lbl}</div>` : ''}
-    </div>`,
-    iconSize: [sz + 20, sz + (lbl ? 13 : 0)],
-    iconAnchor: [sz/2, sz/2],
+    html: `<div class="u-wrap ghost-marker"><div class="soldier-marker" style="cursor:default">
+        <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="22.6" fill="rgba(40,30,10,.45)" stroke="#ffa726" stroke-width="1.6" stroke-dasharray="4 3"/>
+          <g opacity=".7">${art}</g></svg>
+        <div class="u-cnt" style="background:#8a5a12">?</div></div>
+      <div class="u-lbl" style="color:#ffcc80">LAST SEEN · ${count} ${tag}</div></div>`,
+    iconSize: [44, 56],
+    iconAnchor: [22, 22],
   });
 }
 function showGhost(real) {
@@ -2224,8 +2391,8 @@ function showSuppressedRing(m) {
   if (el.querySelector('.suppressed-ring')) return;
   const ring = document.createElement('div');
   ring.className = 'suppressed-ring';
-  el.style.position = 'relative';
-  el.appendChild(ring);
+  // attach to the token (already positioned) — never restyle Leaflet's marker element itself
+  (el.querySelector('.soldier-marker') ?? el).appendChild(ring);
 }
 function removeSuppressedRing(m) {
   m.getElement()?.querySelector('.suppressed-ring')?.remove();
@@ -2421,6 +2588,7 @@ function showCrater(latlng, type) {
   const cm = L.marker(latlng, { icon, interactive: false, zIndexOffset: -100 }).addTo(map);
   const sm = L.marker(latlng, { icon: smoke, interactive: false, zIndexOffset: -100 }).addTo(map);
   _craterMarkers.push({ markers: [cm, sm], removeAt: Date.now() + dur });
+  if (typeof rvAddImpact === 'function') rvAddImpact(L.latLng(latlng), type); // lasting crater + stripped canopy in the realistic view
   setTimeout(() => { map.removeLayer(cm); map.removeLayer(sm); }, dur);
 }
 
@@ -2724,6 +2892,8 @@ function _buildStats(m, now) {
 }
 function _buildActTab(m, now, moving) {
   let h = '';
+  const _mcLbl = { tank: 'Drive / gun', ifv: 'Drive / gun', apc: 'Drive / gun', mavic: 'Fly the drone', fpv: 'Fly an FPV drone', mortar: 'Lay the mortar', artillery: 'Lay the gun' }[m._role] ?? 'Control a soldier';
+  h += _pb(`Manual control — ${_mcLbl}  [E]`, '⌖', 'tac', 'toggleManual()');
   if (moving) {
     const eta = formatETA(etaSeconds(movingMarkers.get(m)));
     h += `<div class="pb-note">Moving — ETA <span id="panel-eta">${eta}</span></div>`;
@@ -3714,13 +3884,8 @@ function requestSupply(unit, type) {
   const arrivesAt = Date.now() + transitMs;
 
   // Animated convoy marker (truck icon) that moves from depot to unit
-  const convoyIcon = L.divIcon({
-    className: '',
-    html: `<div style="font-size:16px;filter:drop-shadow(0 1px 3px #000);opacity:0.85">${unit._side === 'blue' ? '🚛' : '🚚'}</div>`,
-    iconSize: [20, 20], iconAnchor: [10, 10],
-  });
   const _cStart = _cRoute ? _cRoute[0] : depot;
-  const convoyMarker = L.marker(_cStart, { icon: convoyIcon, interactive: false, zIndexOffset: 300 }).addTo(map);
+  const convoyMarker = L.marker(_cStart, { icon: convoyIcon(unit._side), interactive: false, zIndexOffset: 300 }).addTo(map);
 
   unit._supply = { type, arrivesAt, convoyMarker, route: _cRoute,
     fromLat: _cStart[0], fromLng: _cStart[1], toLat: unitPos[0], toLng: unitPos[1] };
@@ -3821,8 +3986,7 @@ function fightTick(attacker, defender) {
   const distM = segMeters(markerPos(attacker), markerPos(defender));
   if (VEHICLE_GUN[attacker._role]) {
     attacker._turretHdg = bearingDeg(markerPos(attacker), markerPos(defender));
-    const _gunEl = attacker.getElement()?.querySelector('.veh-gun');
-    if (_gunEl) _gunEl.style.transform = `translate(0,-1px) rotate(${(attacker._turretHdg - 90 + 360) % 360}deg)`;
+    applyUnitOrientation(attacker);
   }
   const maxRange = Math.max(unitRangeM(attacker), unitRangeM(defender), 1);
   // accuracy 1.0 at ≤50m, falls to ~0.15 at max range; fog/rain reduce further
@@ -3867,8 +4031,9 @@ function fightTick(attacker, defender) {
   const _surpriseMod = _surpriseTick ? 2.0 : 1.0;
   const _defSurprisePen = _surpriseTick ? 0.35 : 1.0; // defender fires at 35% if still scrambling
   // Symmetric base hit rates — attacker advantage only from surprise or terrain
-  const atkHit = accuracy * (atkSup ? 0.4 : 1.0) * (1 - fortBonus) * _surpriseMod;
-  const defHit = accuracy * (defSup ? 0.28 : 1.0) * _defSurprisePen; // defender equally capable; fortBonus already reduces dCas
+  // prone units (manual mode "take cover") present a smaller target
+  const atkHit = accuracy * (atkSup ? 0.4 : 1.0) * (1 - fortBonus) * _surpriseMod * (defender._prone ? 0.6 : 1);
+  const defHit = accuracy * (defSup ? 0.28 : 1.0) * _defSurprisePen * (attacker._prone ? 0.6 : 1); // defender equally capable; fortBonus already reduces dCas
 
   if (atkAlive.length) {
     for (const s of atkAlive) { if (s.ammo > 0 && _rng() < atkHit * 0.20) dCas++; }
@@ -4639,15 +4804,14 @@ function bearingDeg(from, to) {
   const dx = (to[1] - from[1]) * Math.cos(from[0] * Math.PI / 180);
   return (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
 }
+// FPV strike drone in flight: small quad with warhead, rotated to its course (first child is rotated)
 function fpvDroneIcon(bearing) {
   return L.divIcon({
     className: '',
-    html: `<div style="width:0;height:0;
-      border-left:5px solid transparent;border-right:5px solid transparent;
-      border-bottom:11px solid #ef5350;
-      filter:drop-shadow(0 1px 4px rgba(0,0,0,0.9));
-      transform-origin:50% 67%;transform:rotate(${bearing}deg)"></div>`,
-    iconSize: [10,11], iconAnchor: [5,7]
+    html: `<div style="width:26px;height:26px;transform:rotate(${bearing}deg);filter:drop-shadow(0 3px 2px rgba(0,0,0,.55))">
+      <svg viewBox="0 0 48 48" width="26" height="26">${_svgQuad(24, 24, .95, '#1d2023', true, true)}
+        <path d="M24 2 L28 8 L20 8 Z" fill="#ef5350"/></svg></div>`,
+    iconSize: [26, 26], iconAnchor: [13, 13]
   });
 }
 
@@ -5045,18 +5209,32 @@ const flyingMavics = [];
 const MAVIC_SPD = 13.9; // m/s (50 km/h)
 // MAVIC_SCAN_SEC removed — hover time is now battery-derived per mission
 
+// Recon quadcopter in flight: spinning rotors + cyan camera ring, ground shadow offset (it is airborne)
 function mavicDroneIcon() {
   return L.divIcon({
     className: '',
-    html: `<div style="width:14px;height:14px;position:relative">
-      <div style="position:absolute;top:50%;left:0;right:0;height:2px;background:#26c6da;margin-top:-1px;border-radius:1px"></div>
-      <div style="position:absolute;left:50%;top:0;bottom:0;width:2px;background:#26c6da;margin-left:-1px;border-radius:1px"></div>
-      <div style="position:absolute;top:-1px;left:-1px;width:5px;height:5px;background:#26c6da;border-radius:50%"></div>
-      <div style="position:absolute;top:-1px;right:-1px;width:5px;height:5px;background:#26c6da;border-radius:50%"></div>
-      <div style="position:absolute;bottom:-1px;left:-1px;width:5px;height:5px;background:#26c6da;border-radius:50%"></div>
-      <div style="position:absolute;bottom:-1px;right:-1px;width:5px;height:5px;background:#26c6da;border-radius:50%"></div>
-    </div>`,
-    iconSize: [14,14], iconAnchor: [7,7]
+    html: `<div style="width:30px;height:30px;position:relative">
+      <div style="position:absolute;left:7px;top:11px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.28);filter:blur(2px)"></div>
+      <svg viewBox="0 0 48 48" width="30" height="30" style="position:absolute;inset:0">${_svgQuad(24, 24, 1, '#2a2d31', false, true)}</svg></div>`,
+    iconSize: [30, 30], iconAnchor: [15, 15]
+  });
+}
+// Supply pickup/truck seen from above (replaces the emoji convoy marker)
+function convoyIcon(side) {
+  const cab = side === 'blue' ? '#c9ced3' : '#b7b09a';
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:22px;height:34px;filter:drop-shadow(1px 3px 2px rgba(0,0,0,.6))">
+      <svg viewBox="0 0 22 34" width="22" height="34">
+        <rect x="2" y="1" width="18" height="32" rx="4" fill="${cab}" stroke="#202224" stroke-width=".9"/>
+        <path d="M4 7 Q11 4.5 18 7 L17.4 11 Q11 9.6 4.6 11 Z" fill="#2a3238"/>
+        <rect x="4.2" y="12" width="13.6" height="6" rx="1.2" fill="${cab}" stroke="#7c8186" stroke-width=".6"/>
+        <path d="M4.6 18.6 Q11 17.4 17.4 18.6 L17 20 Q11 19.2 5 20 Z" fill="#2a3238"/>
+        <rect x="3.6" y="21.5" width="14.8" height="10" rx="1" fill="#6b5a3a" stroke="#202224" stroke-width=".6"/>
+        <path d="M5 24 H17 M5 27 H17 M5 30 H17" stroke="#4b3e26" stroke-width=".8"/>
+        <rect x="${side === 'blue' ? 6 : 6}" y="22.5" width="10" height="2.6" rx=".6" fill="${side === 'blue' ? '#1d6ad6' : '#c9342b'}"/>
+      </svg></div>`,
+    iconSize: [22, 34], iconAnchor: [11, 17]
   });
 }
 
@@ -5580,16 +5758,75 @@ setInterval(() => {
   }
 }, 100);
 
+// ── Movement route graphic ────────────────────────────────────
+// Dark casing + amber line + animated "flow" dashes showing direction of travel,
+// waypoint dots (SVG marker-mid) and a destination reticle (marker-end).
+// Drop-in replacement for the old dashed L.polyline (same setLatLngs/setStyle/tooltip API).
+const ROUTE_COLOR = '#ffb300';
+function _ensureRouteDefs(svg) {
+  if (!svg || svg.querySelector('#rt-end')) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const defs = document.createElementNS(ns, 'defs');
+  defs.innerHTML = `
+    <marker id="rt-mid" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="6" refY="6" orient="auto">
+      <circle cx="6" cy="6" r="3.4" fill="#fff8e1" stroke="#2a1d05" stroke-width="1.4"/></marker>
+    <marker id="rt-end" markerUnits="userSpaceOnUse" markerWidth="26" markerHeight="26" refX="13" refY="13" orient="0">
+      <circle cx="13" cy="13" r="8.5" fill="rgba(255,179,0,.18)" stroke="${ROUTE_COLOR}" stroke-width="2"/>
+      <circle cx="13" cy="13" r="2.6" fill="${ROUTE_COLOR}" stroke="#2a1d05" stroke-width="1"/>
+      <path d="M13 1.5 V6.5 M13 19.5 V24.5 M1.5 13 H6.5 M19.5 13 H24.5" stroke="#2a1d05" stroke-width="1.6"/></marker>`;
+  svg.insertBefore(defs, svg.firstChild);
+}
+const RouteLine = L.Polyline.extend({
+  initialize(latlngs, options) {
+    L.Polyline.prototype.initialize.call(this, latlngs, L.extend({
+      color: ROUTE_COLOR, weight: 3.4, opacity: 0.95, lineCap: 'round', lineJoin: 'round' }, options));
+    const op = this.options.opacity;
+    this._casing = L.polyline(latlngs, { color: '#1c1404', weight: 7.5, opacity: op * 0.55, lineCap: 'round', lineJoin: 'round', interactive: false });
+    this._flow   = L.polyline(latlngs, { color: '#fff3c4', weight: 2, opacity: op * 0.9, dashArray: '3 13', lineCap: 'round', interactive: false, className: 'route-flow' });
+  },
+  onAdd(map) {
+    this._casing.addTo(map);
+    L.Polyline.prototype.onAdd.call(this, map);
+    this._flow.addTo(map);
+    _ensureRouteDefs(this._renderer?._container);
+    this._path.setAttribute('marker-mid', 'url(#rt-mid)');
+    this._path.setAttribute('marker-end', 'url(#rt-end)');
+    this._syncVisibility();
+  },
+  onRemove(map) {
+    map.removeLayer(this._casing); map.removeLayer(this._flow);
+    L.Polyline.prototype.onRemove.call(this, map);
+  },
+  setLatLngs(ll) {
+    L.Polyline.prototype.setLatLngs.call(this, ll);
+    this._casing?.setLatLngs(ll); this._flow?.setLatLngs(ll);
+    return this;
+  },
+  setStyle(st) {
+    L.Polyline.prototype.setStyle.call(this, st);
+    if (st && st.opacity != null && this._casing) {
+      this._casing.setStyle({ opacity: st.opacity * 0.55 });
+      this._flow.setStyle({ opacity: st.opacity * 0.9 });
+      this._syncVisibility();
+    }
+    return this;
+  },
+  // SVG markers ignore stroke-opacity — hide the whole path when the route is fogged
+  _syncVisibility() { if (this._path) this._path.style.visibility = this.options.opacity === 0 ? 'hidden' : ''; },
+});
+// opacity 0 = enemy route hidden by fog of war
+function makeRouteLine(latlngs, opacity = 0.95) { return new RouteLine(latlngs, { opacity }); }
+
 // ── vertex/split handles ──────────────────────────────────────
 const VERTEX_ICON = L.divIcon({
   className: '',
-  html: '<div style="width:11px;height:11px;background:#ffcc00;border:2px solid rgba(0,0,0,0.55);border-radius:50%;cursor:grab;box-shadow:0 1px 5px rgba(0,0,0,0.7)"></div>',
-  iconSize: [11,11], iconAnchor: [5.5,5.5]
+  html: '<div style="width:13px;height:13px;background:#fff8e1;border:3px solid #ffb300;border-radius:50%;cursor:grab;box-shadow:0 0 0 1.5px #2a1d05,0 2px 5px rgba(0,0,0,.6)"></div>',
+  iconSize: [13,13], iconAnchor: [6.5,6.5]
 });
 const SPLIT_ICON = L.divIcon({
   className: '',
-  html: '<div style="width:8px;height:8px;background:rgba(255,200,0,0.35);border:1.5px solid rgba(255,200,0,0.65);border-radius:50%;cursor:pointer"></div>',
-  iconSize: [8,8], iconAnchor: [4,4]
+  html: '<div style="width:9px;height:9px;background:rgba(255,179,0,0.3);border:1.5px solid rgba(255,236,179,0.8);border-radius:50%;cursor:copy"></div>',
+  iconSize: [9,9], iconAnchor: [4.5,4.5]
 });
 
 function rebuildLine(state) {
@@ -5598,7 +5835,7 @@ function rebuildLine(state) {
   if (state.line) { state.line.setLatLngs(pts); }
   else {
     const _rlOp = (state.marker._side !== userSide && !_adminAuthed) ? 0 : 0.95;
-    state.line = L.polyline(pts, { color: '#ff9500', weight: 3, dashArray: '10 6', opacity: _rlOp }).addTo(map);
+    state.line = makeRouteLine(pts, _rlOp).addTo(map);
   }
   if (state.line && state.line.getTooltip()) {
     const _rlEtaSec = etaSeconds(state);
@@ -5754,7 +5991,7 @@ function assignRoute(marker, route) {
   }
   clearRoute(movingMarker);
   const _lineOp = (movingMarker._side !== userSide && !_adminAuthed) ? 0 : 0.95;
-  const line = L.polyline(route, { color: '#ff9500', weight: 3, dashArray: '10 6', opacity: _lineOp }).addTo(map);
+  const line = makeRouteLine(route, _lineOp).addTo(map);
   const state = { marker: movingMarker, route, seg: 0, t: 0, line, vertices: [], splits: [] };
   movingMarkers.set(movingMarker, state);
   const totalDist = route.reduce((s,p,i) => i ? s + segMeters(route[i-1], p) : 0, 0);
@@ -5842,7 +6079,7 @@ function beginDrawForSelected(firstLatlng) {
   const ll = activeMarker.getLatLng();
   drawPoints = [[ll.lat, ll.lng], [firstLatlng.lat, firstLatlng.lng]];
   activeMarker.getElement()?.querySelector('.soldier-marker')?.classList.add('selected');
-  drawLine = L.polyline(drawPoints, { color: '#ff9500', weight: 2.5, dashArray: '10 6', opacity: 0.9 }).addTo(map);
+  drawLine = L.polyline(drawPoints, { color: ROUTE_COLOR, weight: 3, dashArray: '8 6', opacity: 0.95, lineCap: 'round' }).addTo(map);
   map.getContainer().style.cursor = 'crosshair';
   map.dragging.disable();
   document.getElementById('unit-panel').style.display = 'none';
@@ -5851,6 +6088,7 @@ function beginDrawForSelected(firstLatlng) {
 }
 
 map.on('click', (e) => {
+  if (manualCtl) return; // manual control owns the mouse
   if (_adminPlacing)  { _adminPlaceUnit(e.latlng); return; }
   if (rulerMode)      { rulerClick(e.latlng); return; }
   if (searchAreaMode) { searchAreaClick(e.latlng); return; }
@@ -5953,10 +6191,11 @@ map.on('click', (e) => {
   }
   drawPoints.push([e.latlng.lat, e.latlng.lng]);
   if (drawLine) { drawLine.setLatLngs(drawPoints); }
-  else { drawLine = L.polyline(drawPoints, { color: '#ff9500', weight: 2.5, dashArray: '10 6', opacity: 0.9 }).addTo(map); }
+  else { drawLine = L.polyline(drawPoints, { color: ROUTE_COLOR, weight: 3, dashArray: '8 6', opacity: 0.95, lineCap: 'round' }).addTo(map); }
 });
 
 map.on('dblclick', (e) => {
+  if (manualCtl) return;
   if (rulerMode) { clearRuler(); return; }
   if (searchAreaMode) { L.DomEvent.stop(e); finishSearchArea(); return; }
   if (annotateMode) { finishAnnotateLine(); return; }
@@ -5970,6 +6209,7 @@ map.on('dblclick', (e) => {
 });
 
 map.on('mousedown', (e) => {
+  if (manualCtl) return;
   if (combatMode === 'burst-fire' && combatActor) {
     const _bfRangeM = segMeters(markerPos(combatActor), [e.latlng.lat, e.latlng.lng]);
     if (_bfRangeM > unitRangeM(combatActor)) { showToast('Out of range!', '#ef5350'); return; }
@@ -6059,7 +6299,7 @@ map.on('mousemove', (e) => {
   if (!drawMode || !drawPoints.length) return;
   const pts = [drawPoints[drawPoints.length-1], [e.latlng.lat, e.latlng.lng]];
   if (previewLine) { previewLine.setLatLngs(pts); }
-  else { previewLine = L.polyline(pts, { color: '#ff9500', weight: 1.5, dashArray: '4 4', opacity: 0.55 }).addTo(map); }
+  else { previewLine = L.polyline(pts, { color: '#fff3c4', weight: 2, dashArray: '4 6', opacity: 0.7, interactive: false }).addTo(map); }
 });
 
 document.getElementById('ruler-btn').addEventListener('click', toggleRuler);
@@ -6221,8 +6461,8 @@ setInterval(() => {
       marker.setLatLng([a[0]+(b[0]-a[0])*state.t, a[1]+(b[1]-a[1])*state.t]);
       if (VEHICLE_GUN[marker._role]) {
         marker._heading = bearingDeg(a, b);
-        const _hdEl = marker.getElement()?.querySelector('.veh-hdg');
-        if (_hdEl) _hdEl.style.transform = `translateX(-50%) rotate(${marker._heading}deg)`;
+        if (!activeFights.has(marker)) marker._turretHdg = marker._heading; // gun travels forward unless engaged
+        applyUnitOrientation(marker);
       }
       rebuildLine(state);
       if (state.seg !== prevSeg) rebuildHandles(state);
@@ -6403,7 +6643,7 @@ setInterval(() => {
           const tvf = eTerrain === 'forest' ? 0.12 :  // thick summer foliage
                       eTerrain === 'urban'  ? 0.45 :  // open street / yard in urban zone
                       1.00;                            // open field
-          const factor = (dist <= 50 ? 1.0 : tvf) * groundVisibilityFactor;
+          const factor = (dist <= 50 ? 1.0 : tvf * (e._prone ? 0.55 : 1)) * groundVisibilityFactor;
           if (alreadySpotted || Math.random() < factor) {
             // never shorten a longer reveal (muzzle flash, recon, drone spot)
             e._spottedUntil = Math.max(e._spottedUntil ?? 0, now + 3000);
@@ -6539,7 +6779,7 @@ function updateFortBadge(m) {
   const el = m.getElement(); if (!el) return;
   let badge = el.querySelector('.fort-badge');
   if (m._fortLevel === 0) { badge?.remove(); return; }
-  if (!badge) { badge = document.createElement('div'); badge.className = 'fort-badge'; el.appendChild(badge); }
+  if (!badge) { badge = document.createElement('div'); badge.className = 'fort-badge'; (el.querySelector('.soldier-marker') ?? el).appendChild(badge); }
   badge.textContent = FORT_LABELS[m._fortLevel];
 }
 // Apply structural damage to a fortified position from a nearby explosion.
@@ -6673,6 +6913,9 @@ function artilleryElevMod(atkPos, tgtLatLng) {
 
 function createMarker(pt, side, count, role = '') {
   const m = L.marker(pt, { icon: soldierIcon(side, count, role), draggable: false });
+  // Every setIcon() rebuilds the DOM: re-apply heading, badges, rings, selection and fog of war
+  const _baseSetIcon = m.setIcon;
+  m.setIcon = function (icon) { _baseSetIcon.call(this, icon); _restoreUnitDom(this); return this; };
   m._side = side; m._count = count; m._role = role;
   m._uid = _spawnUidCounter >= 0
     ? (SPAWN_KEY + '_' + (_spawnUidCounter++))
@@ -6741,6 +6984,7 @@ function createMarker(pt, side, count, role = '') {
     m.dragging.enable();
     m.on('dragend', () => { saveState(); fbSyncUnit(m); });
     m.on('click', (e) => {
+      if (manualCtl) return;
       e.originalEvent?.stopPropagation();
       _markerClickAt = Date.now();
       if (e.originalEvent?.shiftKey) {
@@ -6965,6 +7209,7 @@ function fbPushMySide() {
         ammo: m._ammo != null ? m._ammo : null,
         hp: m._hp != null ? m._hp : null,
         mangalHp: m._mangalHp != null ? m._mangalHp : null,
+        hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone,
       };
     }
     var n = Object.keys(updates).length;
@@ -7000,6 +7245,7 @@ function fbSyncAnyUnit(m) {
     ammo: m._ammo != null ? m._ammo : null,
     hp: m._hp != null ? m._hp : null,
     mangalHp: m._mangalHp != null ? m._mangalHp : null,
+    hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone,
   }).catch(function() {});
 }
 
@@ -7046,7 +7292,7 @@ function fbApplyUnit(d, byUid) {
       }
       existing.setLatLng(d.route[0]);
       var _rLineOp = (existing._side !== userSide && !_adminAuthed) ? 0 : 0.95;
-      var rLine = L.polyline(d.route, {color:'#ff9500',weight:3,dashArray:'10 6',opacity:_rLineOp}).addTo(map);
+      var rLine = makeRouteLine(d.route, _rLineOp).addTo(map);
       movingMarkers.set(existing, {marker:existing, route:d.route, seg:0, t:0, line:rLine, vertices:[], splits:[]});
       existing.dragging.disable();
     } else {
@@ -7067,6 +7313,9 @@ function fbApplyUnit(d, byUid) {
     if (d.fortLevel != null) { existing._fortLevel = d.fortLevel; updateFortBadge(existing); }
     if (d.ammo != null) existing._ammo = (existing._maxAmmo != null) ? Math.min(d.ammo, existing._maxAmmo) : d.ammo;
     if (d.hp != null) existing._hp = d.hp;
+    // hull/turret orientation and cover posture (manual control on the other client)
+    if (d.hdg != null) { existing._heading = d.hdg; existing._turretHdg = d.tur ?? d.hdg; applyUnitOrientation(existing); }
+    existing._prone = !!d.prone;
     if (d.mangalHp !== undefined && d.mangalHp !== existing._mangalHp) {
       existing._mangalHp = d.mangalHp;
       existing.setIcon(soldierIcon(existing._side, existing._count, existing._role, existing._mangalHp ?? null));
@@ -7083,7 +7332,7 @@ function fbApplyUnit(d, byUid) {
     if (d.mangalHp != null) { m2._mangalHp = d.mangalHp; m2.setIcon(soldierIcon(m2._side, m2._count, m2._role, m2._mangalHp)); }
     if (d.route && d.route.length >= 2) {
       var _rLine2Op = (m2._side !== userSide && !_adminAuthed) ? 0 : 0.95;
-      var rLine2 = L.polyline(d.route, {color:'#ff9500',weight:3,dashArray:'10 6',opacity:_rLine2Op}).addTo(map);
+      var rLine2 = makeRouteLine(d.route, _rLine2Op).addTo(map);
       movingMarkers.set(m2, {marker:m2, route:d.route, seg:0, t:0, line:rLine2, vertices:[], splits:[]});
       m2.dragging.disable();
     } else {
@@ -7091,7 +7340,7 @@ function fbApplyUnit(d, byUid) {
         var _ssRoute = JSON.parse(sessionStorage.getItem('_rt_' + d.uid));
         if (_ssRoute && _ssRoute.length >= 2) {
           var _rLine3Op = (m2._side !== userSide && !_adminAuthed) ? 0 : 0.95;
-          var rLine3 = L.polyline(_ssRoute, {color:'#ff9500',weight:3,dashArray:'10 6',opacity:_rLine3Op}).addTo(map);
+          var rLine3 = makeRouteLine(_ssRoute, _rLine3Op).addTo(map);
           movingMarkers.set(m2, {marker:m2, route:_ssRoute, seg:0, t:0, line:rLine3, vertices:[], splits:[]});
           m2.dragging.disable();
         }
@@ -7259,7 +7508,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-27-CLEANUP1';
+const VERSION = '2026-11-27-VISUAL2';
   const GLOBAL_RESET_TS = 1787415591303; // force all sessions to reset on this push
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -7618,14 +7867,9 @@ function loadSavedState() {
       if (u.fortLevel) { m._fortLevel = u.fortLevel; m._fortDamage = u.fortDamage ?? 0; updateFortBadge(m); }
       if (u.supplyType && (u.supplyArrivesAt || u.supplyArrivesMs)) {
         const arrivesAt = u.supplyArrivesAt ?? ((savedAt || Date.now()) + (u.supplyArrivesMs ?? 0));
-        const convoyIcon = L.divIcon({
-          className: '',
-          html: `<div style="font-size:16px;filter:drop-shadow(0 1px 3px #000);opacity:0.85">${m._side==='blue'?'🚛':'🚚'}</div>`,
-          iconSize: [20,20], iconAnchor: [10,10],
-        });
         const fromPos = u.supplyFrom ?? supplyDepotPos(m._side);
         const toPos   = u.supplyTo   ?? markerPos(m);
-        const convoyMarker = L.marker(fromPos, { icon: convoyIcon, interactive: false, zIndexOffset: 300 }).addTo(map);
+        const convoyMarker = L.marker(fromPos, { icon: convoyIcon(m._side), interactive: false, zIndexOffset: 300 }).addTo(map);
         m._supply = { type: u.supplyType, arrivesAt, convoyMarker, fromLat: fromPos[0], fromLng: fromPos[1], toLat: toPos[0], toLng: toPos[1] };
       }
       if (u.conds) {
@@ -8161,7 +8405,7 @@ async function main() {
     }
 
     _ltxt('Placing units… +' + _ts());
-    await new Promise(r => requestAnimationFrame(r));
+    await _nextFrame();
     // Guarantee at least 2 artillery per side before random pool
     for (let i = 0; i < 2; i++) {
       for (const [northSide, side] of [[true,'blue'],[false,'red']]) {
@@ -8171,7 +8415,7 @@ async function main() {
     }
 
     _ltxt('Blue forces… +' + _ts());
-    await new Promise(r => requestAnimationFrame(r));
+    await _nextFrame();
     // ── Blue infantry core (10-13 units) ──
     const numBlueInf = 10 + Math.floor(Math.random() * 4);
     for (let i = 0; i < numBlueInf; i++) {
@@ -8198,7 +8442,7 @@ async function main() {
     }
 
     _ltxt('Red forces… +' + _ts());
-    await new Promise(r => requestAnimationFrame(r));
+    await _nextFrame();
     // ── Red infantry core (14-18 units) ──
     const numRedInf = 14 + Math.floor(Math.random() * 5);
     for (let i = 0; i < numRedInf; i++) {
@@ -8233,7 +8477,7 @@ async function main() {
     }
 
     _ltxt('FPV crews… +' + _ts());
-    await new Promise(r => requestAnimationFrame(r));
+    await _nextFrame();
     // ── FPV ratio: 1 crew per 3 infantry per side ──
     for (const northSide of [true, false]) {
       const side = northSide ? 'blue' : 'red';
@@ -8285,7 +8529,7 @@ async function main() {
       if (_ci % 10 === 9) {
         document.getElementById('loading-text').textContent =
           'Restoring units… (' + (_ci + 1) + '/' + _scData.length + ')';
-        await new Promise(r => requestAnimationFrame(r));
+        await _nextFrame();
       }
     }
     } // end spawn cache if/else
@@ -9297,22 +9541,27 @@ function buildTerrainView() {
   }
 
   // Ensure overlay layer is always on map so overlays show in all modes
-  if (!map.hasLayer(terrainViewLayer)) terrainViewLayer.addTo(map);
+  if (mapMode !== 'realistic' && !map.hasLayer(terrainViewLayer)) terrainViewLayer.addTo(map);
 
   if (typeof terrainMaskLayer !== 'undefined' && _BOUNDARY_SEGS?.[0]?.length) {
     const worldBox = [[-89,-179],[89,-179],[89,179],[-89,179]];
     const svgMask = L.svg({ pane: 'terrainMaskPane' });
     L.polygon([worldBox, _BOUNDARY_SEGS[0]], {
       renderer: svgMask, interactive: false, pane: 'terrainMaskPane',
-      stroke: false, fill: true, fillColor: '#c2cdd6', fillOpacity: 0.88
+      stroke: false, fill: true, ...terrainMaskStyle(mapMode)
     }).addTo(terrainMaskLayer);
-    if (mapMode === 'terrain' && !map.hasLayer(terrainMaskLayer))
+    if ((mapMode === 'terrain' || mapMode === 'realistic') && !map.hasLayer(terrainMaskLayer))
       terrainMaskLayer.addTo(map);
   }
+  if (typeof rvOnTerrainReady === 'function') rvOnTerrainReady();
+}
+// Outside-the-area-of-operations shade: light for the flat terrain view, dark for the realistic one
+function terrainMaskStyle(mode) {
+  return mode === 'realistic' ? { fillColor: '#0f141c', fillOpacity: 0.6 } : { fillColor: '#c2cdd6', fillOpacity: 0.88 };
 }
 
 // Switch to terrain mode as default once all code is loaded
-setMapMode('terrain');
+// (initial map mode is applied by the realistic-view module at the end of the page)
 
 // ── Terrain mask pane (full-opacity, covers outside-boundary) ─────────────────
 map.createPane('terrainMaskPane');
@@ -9617,5 +9866,932 @@ var _urbanPolygonLayers = [];
   <div class="hz-profile-wrap" id="hzProfileWrap"></div>
   <div class="hz-history-list" id="hzHistoryList"></div>
 </div>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════════
+// REALISTIC TERRAIN VIEW
+// Procedural top-down rendering of the same terrain data the game uses: tree
+// canopies with shadows, roofs with ridges, ploughed fields, dirt tracks with
+// ruts, paved roads, water. Drawn per 256px tile on canvas, deterministic
+// (hash-seeded) so tiles join seamlessly. Shell impacts leave craters and strip
+// the canopy around them.
+// ═══════════════════════════════════════════════════════════════════════════════
+const RV = { vis: null, visLoading: null, grids: null, tex: null, impacts: [], queue: [], queueBusy: false };
+const RV_M = 24;                       // tile margin (px) so crowns/roofs crossing tile edges match
+const RV_MS = 256 + 2 * RV_M;
+const RV_COS = Math.cos(47.78 * Math.PI / 180);
+const RV_ROOFS = [
+  { base: '#a6553c', ridge: '#6b3020' }, { base: '#94472f', ridge: '#5f2a1b' }, { base: '#8b5b3e', ridge: '#5a3622', metal: 1 },
+  { base: '#717679', ridge: '#474b4e' }, { base: '#8e9088', ridge: '#5e605a' }, { base: '#5e7457', ridge: '#3b4b37', metal: 1 },
+  { base: '#b5b2a6', ridge: '#7d7a70', metal: 1 }, { base: '#545759', ridge: '#323436' }, { base: '#9c4f3a', ridge: '#663121' },
+];
+const RV_FARM = ['#6e5a3c', '#a49660', '#7c9046', '#8c8848', '#87885a', '#75603f', '#9a9a5c'];
+
+// ── projection (Web Mercator world pixels at zoom z) ──
+const rvX = (lng, W) => (lng + 180) / 360 * W;
+const rvY = (lat, W) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * W; };
+const rvLng = (x, W) => x / W * 360 - 180;
+const rvLat = (y, W) => { const n = Math.PI - 2 * Math.PI * y / W; return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n))); };
+function rvHash(a, b) {
+  let h = (Math.imul(a | 0, 374761393) + Math.imul(b | 0, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function rvCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+// ── textures & sprites (built once) ──
+function rvTextures() {
+  if (RV.tex) return RV.tex;
+  let seed = 1234567;
+  const rnd = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; };
+  const wrapDot = (g, S, x, y, r, col) => { g.fillStyle = col;
+    for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) { g.beginPath(); g.arc(x + dx, y + dy, r, 0, 7); g.fill(); } };
+  // grass ground: tileable 256px
+  const grass = rvCanvas(256, 256), gg = grass.getContext('2d');
+  gg.fillStyle = '#738649'; gg.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 90; i++) wrapDot(gg, 256, rnd() * 256, rnd() * 256, 8 + rnd() * 22, `rgba(${rnd() < .5 ? '96,112,58' : '132,146,84'},${.10 + rnd() * .12})`);
+  for (let i = 0; i < 2600; i++) wrapDot(gg, 256, rnd() * 256, rnd() * 256, .5 + rnd() * 1.1, `rgba(${rnd() < .5 ? '58,72,32' : '164,170,104'},${.18 + rnd() * .22})`);
+  // canopy texture for low zoom: tileable 128px of small crowns
+  const canopy = rvCanvas(128, 128), cg = canopy.getContext('2d');
+  cg.fillStyle = '#34481f'; cg.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 520; i++) {
+    const x = rnd() * 128, y = rnd() * 128, r = 1.6 + rnd() * 2.6;
+    wrapDot(cg, 128, x + 1, y + 1.3, r, 'rgba(15,25,8,.5)');
+    wrapDot(cg, 128, x, y, r, ['#4f6b2c', '#5c7a33', '#46622a', '#6a8638', '#3f5a26'][(rnd() * 5) | 0]);
+    wrapDot(cg, 128, x - r * .3, y - r * .3, r * .45, 'rgba(190,210,120,.18)');
+  }
+  // furrow stripes (rotated per field via pattern transform)
+  const stripe = rvCanvas(8, 8), sg = stripe.getContext('2d');
+  sg.fillStyle = 'rgba(40,30,14,.20)'; sg.fillRect(0, 0, 8, 2.2);
+  sg.fillStyle = 'rgba(255,245,200,.06)'; sg.fillRect(0, 4, 8, 1.5);
+  // tree crown sprites
+  const crown = (hi, mid, rim, v) => {
+    const S = 64, r = 32, c = rvCanvas(S, S), g = c.getContext('2d');
+    const gr = g.createRadialGradient(r * .68, r * .6, r * .08, r, r, r);
+    gr.addColorStop(0, hi); gr.addColorStop(.55, mid); gr.addColorStop(1, rim);
+    g.fillStyle = gr; g.beginPath();
+    for (let k = 0; k <= 18; k++) {
+      const a = k / 18 * Math.PI * 2, rr = r * (.84 + .1 * Math.sin(a * 3 + v * 2.1) + .06 * Math.sin(a * 5 + v));
+      const x = r + Math.cos(a) * rr, y = r + Math.sin(a) * rr; k ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.fill();
+    for (let k = 0; k < 8; k++) {
+      const a = k * 2.3 + v, d = r * .5 * (.3 + ((k * 37 + v * 11) % 10) / 10);
+      const cx = r + Math.cos(a) * d - r * .1, cy = r + Math.sin(a) * d - r * .12, cr = r * .3;
+      const g2 = g.createRadialGradient(cx - cr * .35, cy - cr * .35, 1, cx, cy, cr);
+      g2.addColorStop(0, 'rgba(235,245,190,.26)'); g2.addColorStop(1, 'rgba(235,245,190,0)');
+      g.fillStyle = g2; g.beginPath(); g.arc(cx, cy, cr, 0, 7); g.fill();
+    }
+    return c;
+  };
+  const pals = [['#89a553', '#5a7a31', '#2f4419'], ['#7f9a4a', '#52702c', '#2c4017'], ['#95ab5a', '#62803a', '#364d1f'],
+                ['#6f8c3f', '#47642a', '#283a15'], ['#9ea95c', '#6c7a35', '#3b481c'], ['#638340', '#3f5d28', '#223514']];
+  const crowns = [];
+  pals.forEach((p, i) => { crowns.push(crown(p[0], p[1], p[2], i)); crowns.push(crown(p[0], p[1], p[2], i + 7)); });
+  const shadow = rvCanvas(64, 64), shg = shadow.getContext('2d');
+  const sgr = shg.createRadialGradient(32, 32, 6, 32, 32, 32); sgr.addColorStop(0, 'rgba(8,14,3,.62)'); sgr.addColorStop(1, 'rgba(8,14,3,0)');
+  shg.fillStyle = sgr; shg.fillRect(0, 0, 64, 64);
+  // shell-stripped tree: bare grey-brown branches
+  const burnt = rvCanvas(64, 64), bg = burnt.getContext('2d');
+  bg.strokeStyle = '#4a4036'; bg.lineCap = 'round';
+  for (let k = 0; k < 7; k++) { const a = k * .9 + .3; bg.lineWidth = 3 - k * .25; bg.beginPath(); bg.moveTo(32, 32); bg.lineTo(32 + Math.cos(a) * (14 + k * 2), 32 + Math.sin(a) * (14 + k * 2)); bg.stroke(); }
+  bg.fillStyle = '#2e2924'; bg.beginPath(); bg.arc(32, 32, 4, 0, 7); bg.fill();
+  RV.tex = { grass, canopy, stripe, crowns, shadow, burnt };
+  return RV.tex;
+}
+
+// ── data indexes ──
+function rvLoadVis() {
+  if (RV.visLoading) return RV.visLoading;
+  RV.visLoading = fetch('terrain-vis.json').then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+    RV.vis = d || {};
+    rvBuildGrids(); realisticLayer.redraw();
+  });
+  return RV.visLoading;
+}
+function rvOnTerrainReady() { rvBuildGrids(); if (map.hasLayer(realisticLayer)) realisticLayer.redraw(); }
+// screen-space angle of a ring's longest edge (for ridge lines / furrows / house rows)
+function rvRingAngle(ring) {
+  let best = -1, ang = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    const dx = (ring[i + 1][1] - ring[i][1]) * RV_COS, dy = -(ring[i + 1][0] - ring[i][0]);
+    const l = dx * dx + dy * dy; if (l > best) { best = l; ang = Math.atan2(dy, dx); }
+  }
+  return ang;
+}
+function rvBuildGrids() {
+  const v = RV.vis || {};
+  const G = { fields: new SpatialGrid(), roads: new SpatialGrid(), bld: new SpatialGrid(), zones: new SpatialGrid(),
+              woods: new SpatialGrid(), water: new SpatialGrid(), rivers: new SpatialGrid() };
+  for (const f of v.fields || []) {
+    const item = { t: f.t, ring: f.ring, h: rvHash(Math.round(f.ring[0][0] * 1e5), Math.round(f.ring[0][1] * 1e5)), ang: rvRingAngle(f.ring) };
+    G.fields.add(item, _bboxOf(f.ring));
+    if (f.t === 'residential') G.zones.add(item, _bboxOf(f.ring));
+  }
+  for (const r of v.roads || []) G.roads.add(r, _bboxOf(r.pts, 0.0002));
+  const addB = (ring, kind) => G.bld.add({ ring, kind, h: rvHash(Math.round(ring[0][0] * 1e6), Math.round(ring[0][1] * 1e6)), ang: rvRingAngle(ring) }, _bboxOf(ring));
+  for (const b of v.buildings || []) addB(b, 'osm');
+  // embedded urban polygons: small ones are buildings, big ones are built-up blocks
+  for (const ring of (typeof _URBAN_POLYS !== 'undefined' ? _URBAN_POLYS : [])) {
+    const a = polyAreaM2(ring);
+    if (a <= 6000 && ring.length <= 14) addB(ring, 'kml');
+    else G.zones.add({ t: 'block', ring, h: rvHash(ring.length, Math.round(ring[0][1] * 1e5)), ang: rvRingAngle(ring) }, _bboxOf(ring));
+  }
+  for (const p of terrainPolys) if (!p.urban) G.woods.add(p, _bboxOf(p.ring));
+  for (const ring of v.vizWoods || []) G.woods.add({ ring, holes: null }, _bboxOf(ring));
+  for (const p of waterPolys) G.water.add(p, _bboxOf(p.ring));
+  for (const ring of v.vizWater || []) G.water.add({ ring }, _bboxOf(ring));
+  for (const r of [...riverLines, ...(v.vizRivers || [])]) G.rivers.add(r, _bboxOf(r.pts, 0.0005));
+  RV.grids = G;
+}
+
+// ── tile queue: render a few tiles per frame so panning stays smooth ──
+// next frame, or a short timer when the page is hidden (hidden tabs pause animation frames)
+function rvSchedule(cb) {
+  let done = false;
+  const go = () => { if (!done) { done = true; cb(); } };
+  requestAnimationFrame(go); setTimeout(go, 50);
+}
+function rvQueue(fn) {
+  RV.queue.push(fn);
+  if (RV.queueBusy) return;
+  RV.queueBusy = true;
+  const run = () => {
+    const t0 = performance.now();
+    while (RV.queue.length && performance.now() - t0 < 14) RV.queue.shift()();
+    if (RV.queue.length) rvSchedule(run); else RV.queueBusy = false;
+  };
+  rvSchedule(run);
+}
+
+const RealisticLayer = L.GridLayer.extend({
+  createTile(coords, done) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const c = rvCanvas(256 * dpr, 256 * dpr);
+    c.style.width = c.style.height = '256px';
+    c._rvCoords = coords;
+    rvQueue(() => { try { rvDrawTile(c, coords, dpr); } catch (e) { console.error('realistic tile', e); } done(null, c); });
+    return c;
+  },
+});
+const realisticLayer = new RealisticLayer({ tileSize: 256, minZoom: 9, maxZoom: 21, maxNativeZoom: 19, updateWhenZooming: false, keepBuffer: 3, className: 'rv-layer' });
+MAP_MODE_LAYERS.realistic = realisticLayer;
+
+function rvDrawTile(c, coords, dpr) {
+  const T = rvTextures();
+  const z = coords.z, W = 256 * Math.pow(2, z), ox = coords.x * 256, oy = coords.y * 256;
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = ctx.createPattern(T.grass, 'repeat'); ctx.fillRect(0, 0, 256, 256);
+  const G = RV.grids; if (!G) return;
+  const n = rvLat(oy - RV_M, W), s = rvLat(oy + 256 + RV_M, W), w = rvLng(ox - RV_M, W), e = rvLng(ox + 256 + RV_M, W);
+  const latC = (n + s) / 2, mpp = 40075016.686 * Math.cos(latC * Math.PI / 180) / W;
+  const px = p => rvX(p[1], W) - ox, py = p => rvY(p[0], W) - oy;
+  const trace = (g, ring, close = true) => {
+    g.moveTo(px(ring[0]), py(ring[0]));
+    for (let i = 1; i < ring.length; i++) g.lineTo(px(ring[i]), py(ring[i]));
+    if (close) g.closePath();
+  };
+  const fillRing = (ring, style, holes) => { ctx.beginPath(); trace(ctx, ring); if (holes) for (const h of holes) trace(ctx, h); ctx.fillStyle = style; ctx.fill('evenodd'); };
+  const stroke = (pts, col, wPx, dash) => { ctx.beginPath(); trace(ctx, pts, false); ctx.strokeStyle = col; ctx.lineWidth = wPx; ctx.setLineDash(dash || []); ctx.stroke(); };
+  // world-anchored rotated pattern (seamless across tiles)
+  const stripePat = (angRad, spacingPx) => {
+    const p = ctx.createPattern(T.stripe, 'repeat'), k = spacingPx / 8;
+    const ca = Math.cos(-angRad), sa = Math.sin(-angRad);
+    let qx = (ca * ox - sa * oy) / k, qy = (sa * ox + ca * oy) / k;
+    qx = ((qx % 8) + 8) % 8; qy = ((qy % 8) + 8) % 8;
+    const c2 = Math.cos(angRad), s2 = Math.sin(angRad);
+    p.setTransform(new DOMMatrix().translateSelf(-(c2 * qx - s2 * qy) * k, -(s2 * qx + c2 * qy) * k).rotateSelf(angRad * 180 / Math.PI).scaleSelf(k));
+    return p;
+  };
+  const roofs = [];   // collected, drawn after vegetation
+
+  // 1 ─ fields / land cover
+  for (const f of G.fields.inBox(s, w, n, e)) {
+    let col;
+    if (f.t === 'farmland') col = RV_FARM[(f.h * RV_FARM.length) | 0];
+    else if (f.t === 'residential') col = '#7f8d55';
+    else if (f.t === 'farmyard') col = '#8d8766';
+    else if (f.t === 'scrub') col = '#66773f';
+    else if (f.t === 'cemetery') col = '#6c7e4c';
+    else if (f.t === 'wetland') col = '#5f7350';
+    else if (f.t === 'orchard') col = '#7a8f48';
+    else col = '#7e984c';
+    fillRing(f.ring, col);
+    if (f.t === 'farmland' && z >= 13) {
+      ctx.save(); ctx.beginPath(); trace(ctx, f.ring); ctx.clip();
+      ctx.fillStyle = stripePat(f.ang, Math.max(2.4, Math.min(7, 2.6 / mpp))); ctx.fillRect(0, 0, 256, 256);
+      ctx.restore();
+    }
+    if (z >= 14) { ctx.beginPath(); trace(ctx, f.ring); ctx.strokeStyle = 'rgba(48,44,22,.28)'; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.stroke(); }
+  }
+  // built-up blocks: trodden yards
+  for (const zn of G.zones.inBox(s, w, n, e)) if (zn.t === 'block') fillRing(zn.ring, '#848a5e');
+
+  // 2 ─ water
+  for (const wb of G.water.inBox(s, w, n, e)) {
+    fillRing(wb.ring, '#3f7491');
+    ctx.beginPath(); trace(ctx, wb.ring); ctx.strokeStyle = '#2b566c'; ctx.lineWidth = 1.6; ctx.setLineDash([]); ctx.stroke();
+  }
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const r of G.rivers.inBox(s, w, n, e)) {
+    const wPx = r.major ? Math.max(2.4, 12 / mpp) : Math.max(1.1, 3.5 / mpp);
+    stroke(r.pts, '#2b5468', wPx + 1.6); stroke(r.pts, '#4a83a2', wPx);
+  }
+
+  // 3 ─ roads
+  const roads = G.roads.inBox(s, w, n, e);
+  for (const r of roads) {
+    if (r.t === 'p') stroke(r.pts, '#2c2d2e', Math.max(2.6, 9.5 / mpp));
+    else if (r.t === 'r') stroke(r.pts, 'rgba(70,60,44,.85)', Math.max(1.8, 6.5 / mpp));
+  }
+  for (const r of roads) {
+    if (r.t === 't') {
+      stroke(r.pts, '#8c7655', Math.max(1.1, 4.2 / mpp));
+      if (mpp < 1.3) stroke(r.pts, 'rgba(118,132,74,.9)', 1.3 / mpp);          // grass strip between the ruts
+    } else if (r.t === 'r') stroke(r.pts, '#a08e6c', Math.max(1.2, 5 / mpp));
+    else {
+      stroke(r.pts, '#4e5053', Math.max(2, 7.8 / mpp));
+      if (mpp < 1.1) stroke(r.pts, '#d8d2b8', Math.max(.6, .22 / mpp), [3 / mpp, 6 / mpp]);
+    }
+  }
+  ctx.setLineDash([]);
+
+  // 4 ─ masks (forest / settlement zones / occupied ground) in a margin-padded tile space
+  const mk = RV.maskC || (RV.maskC = rvCanvas(RV_MS, RV_MS));
+  const mg = mk.getContext('2d', { willReadFrequently: true });
+  const maskOf = draw => {
+    mg.setTransform(1, 0, 0, 1, 0, 0); mg.clearRect(0, 0, RV_MS, RV_MS); mg.translate(RV_M, RV_M);
+    mg.fillStyle = '#fff'; mg.strokeStyle = '#fff'; draw(mg);
+    return mg.getImageData(0, 0, RV_MS, RV_MS).data;
+  };
+  const at = (mask, x, y) => { const ix = (x + RV_M) | 0, iy = (y + RV_M) | 0;
+    return ix >= 0 && iy >= 0 && ix < RV_MS && iy < RV_MS && mask[(iy * RV_MS + ix) * 4 + 3] > 127; };
+  const woods = G.woods.inBox(s, w, n, e);
+  const impacts = RV.impacts.filter(im => im.lat < n + .001 && im.lat > s - .001 && im.lng > w - .0015 && im.lng < e + .0015);
+  const damagedAt = (lat, lng) => {
+    for (const im of impacts) { const dy = (lat - im.lat) * 111320, dx = (lng - im.lng) * 111320 * RV_COS; if (dx * dx + dy * dy < im.r * im.r * 1.6) return true; }
+    return false;
+  };
+
+  // 5 ─ settlements: generated houses with gardens inside village areas / built-up blocks
+  const zones = z >= 14 ? G.zones.inBox(s, w, n, e) : [];
+  const yardTrees = [];
+  if (zones.length) {
+    const zoneMask = maskOf(g => { for (const zn of zones) { g.beginPath(); trace(g, zn.ring); g.fill(); } });
+    const occ = maskOf(g => {
+      g.lineCap = 'round';
+      for (const r of roads) { g.lineWidth = (r.t === 'p' ? 14 : 9) / mpp; g.beginPath(); trace(g, r.pts, false); g.stroke(); }
+      for (const b of G.bld.inBox(s, w, n, e)) { g.beginPath(); trace(g, b.ring); g.fill(); g.lineWidth = 6 / mpp; g.stroke(); }
+      for (const wp of woods) { g.beginPath(); trace(g, wp.ring); g.fill(); }
+      for (const wb of G.water.inBox(s, w, n, e)) { g.beginPath(); trace(g, wb.ring); g.fill(); }
+    });
+    const inTile = (x, y) => x > -RV_M && y > -RV_M && x < 256 + RV_M && y < 256 + RV_M;
+    const placed = [];                                  // house centres (px) placed in this tile
+    const free = (x, y, minPx) => placed.every(p => (p[0] - x) ** 2 + (p[1] - y) ** 2 > minPx * minPx);
+    const gardens = [];
+    // a) street villages: houses face the road, long garden strips run back from it
+    for (const r of roads) {
+      const pts = r.pts.map(p => [px(p), py(p)]);
+      let along = 0;                                     // metres from the start of this road (same in every tile)
+      for (let k = 0; k < pts.length - 1; k++) {
+        const [ax, ay] = pts[k], [bx, by] = pts[k + 1];
+        const segPx = Math.hypot(bx - ax, by - ay), segM = segPx * mpp;
+        if (segM < 1) continue;
+        const ux = (bx - ax) / segPx, uy = (by - ay) / segPx, nx = -uy, ny = ux, ang = Math.atan2(uy, ux);
+        const step = 26;                                 // plot frontage (m)
+        for (let d = (step - (along % step)) % step; d < segM; d += step) {
+          const id = Math.round((along + d) / step), hs = rvHash(Math.round(r.pts[0][0] * 1e4) + id, Math.round(r.pts[0][1] * 1e4));
+          const cxp = ax + ux * d / mpp, cyp = ay + uy * d / mpp;
+          if (!inTile(cxp, cyp)) continue;
+          for (const side of [1, -1]) {
+            const hh = rvHash(id * 2 + (side > 0 ? 1 : 0), Math.round(r.pts[0][0] * 1e4));
+            if (hh < 0.16) continue;                     // empty plot
+            const set = (8.5 + 3 * hh) / mpp;            // set-back from the road centre line
+            const x = cxp + nx * side * set, y = cyp + ny * side * set;
+            if (!at(zoneMask, x, y) || at(occ, x, y) || !free(x, y, 15 / mpp)) continue;
+            const L1 = (9 + 3.5 * hs) / mpp, L2 = (6.5 + 2 * hh) / mpp, a = ang + (hh - .5) * .12;
+            const ca = Math.cos(a), sa = Math.sin(a);
+            const corner = (u, v) => [x + ca * u - sa * v * side, y + sa * u + ca * v * side];
+            if (at(occ, ...corner(L1 / 2, L2 / 2)) || at(occ, ...corner(-L1 / 2, L2 / 2))) continue;
+            placed.push([x, y]);
+            roofs.push({ pts: [corner(-L1 / 2, -L2 / 2), corner(L1 / 2, -L2 / 2), corner(L1 / 2, L2 / 2), corner(-L1 / 2, L2 / 2)], ang: a, h: hs * .7 + hh * .3, hM: 4.5 });
+            if (z >= 15) {
+              const len = (34 + 26 * hs) / mpp, wid = (step * .42) / mpp;
+              const g0 = L2 * .75, gp = [corner(-wid, g0), corner(wid, g0), corner(wid, g0 + len), corner(-wid, g0 + len)];
+              if (at(zoneMask, ...gp[2]) && !at(occ, ...gp[2])) gardens.push({ gp, h: hh, ang: a + Math.PI / 2 });
+              if (hh > .4) yardTrees.push({ x: corner(L1 * .3, L2 + 6 / mpp)[0], y: corner(L1 * .3, L2 + 6 / mpp)[1], r: (2.4 + 1.6 * hs) / mpp, h: hh });
+              if (hh > .7) yardTrees.push({ x: corner(-L1 * .2, g0 + len * .55)[0], y: corner(-L1 * .2, g0 + len * .55)[1], r: (2.2 + 1.4 * hh) / mpp, h: hs });
+            }
+          }
+        }
+        along += segM;
+      }
+    }
+    // b) built-up blocks without streets: sparse farmstead grid
+    const SP = 30, dLat = SP / 111320, dLng = SP / (111320 * RV_COS);
+    const blocks = zones.filter(zn => zn.t === 'block');
+    const blockMask = blocks.length ? maskOf(g => { for (const zn of blocks) { g.beginPath(); trace(g, zn.ring); g.fill(); } }) : null;
+    if (blockMask) for (let i = Math.floor(s / dLat); i <= Math.ceil(n / dLat); i++) for (let j = Math.floor(w / dLng); j <= Math.ceil(e / dLng); j++) {
+      const h1 = rvHash(i, j), h2 = rvHash(j * 7 + 3, i * 13 + 1), h3 = rvHash(i * 31 + 7, j * 17 + 5);
+      if (h3 < 0.45) continue;
+      const lat = (i + .3 + .4 * h1) * dLat, lng = (j + .3 + .4 * h2) * dLng;
+      const x = px([lat, lng]), y = py([lat, lng]);
+      if (!inTile(x, y) || !at(blockMask, x, y) || at(occ, x, y) || !free(x, y, 16 / mpp)) continue;
+      const ang = (h1 < .5 ? 0 : Math.PI / 2) + (h2 - .5) * .25;
+      const L1 = (9 + 5 * h2) / mpp, L2 = (7 + 3 * h1) / mpp, ca = Math.cos(ang), sa = Math.sin(ang);
+      const corner = (u, v) => [x + ca * u - sa * v, y + sa * u + ca * v];
+      if (at(occ, ...corner(L1 / 2, L2 / 2)) || at(occ, ...corner(-L1 / 2, -L2 / 2))) continue;
+      placed.push([x, y]);
+      roofs.push({ pts: [corner(-L1 / 2, -L2 / 2), corner(L1 / 2, -L2 / 2), corner(L1 / 2, L2 / 2), corner(-L1 / 2, L2 / 2)], ang, h: h3, hM: 4.5 });
+    }
+    // garden strips under the houses: tilled soil or vegetable rows
+    for (const gd of gardens) {
+      ctx.beginPath(); gd.gp.forEach((p, k) => k ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath();
+      ctx.fillStyle = gd.h > .55 ? 'rgba(102,82,52,.78)' : 'rgba(92,118,56,.72)'; ctx.fill();
+      if (z >= 16) { ctx.save(); ctx.clip(); ctx.fillStyle = stripePat(gd.ang, Math.max(2.5, 1.2 / mpp)); ctx.fillRect(0, 0, 256, 256); ctx.restore(); }
+      ctx.strokeStyle = 'rgba(60,52,34,.45)'; ctx.lineWidth = .7; ctx.stroke();
+    }
+  }
+  for (const b of (z >= 13 ? G.bld.inBox(s, w, n, e) : [])) roofs.push({ pts: b.ring.map(p => [px(p), py(p)]), ang: b.ang, h: b.h, hM: b.kind === 'kml' ? 6 : 5 });
+
+  // 6 ─ woods: understory, then individual crowns (or canopy texture when zoomed out)
+  if (woods.length) {
+    if (z <= 14) {
+      const pat = ctx.createPattern(T.canopy, 'repeat');
+      ctx.save(); ctx.translate(1.5, 2);                                                   // canopy shadow falls SE
+      for (const wp of woods) fillRing(wp.ring, 'rgba(10,18,4,.38)', wp.holes);
+      ctx.restore();
+      for (const wp of woods) fillRing(wp.ring, pat, wp.holes);
+    } else {
+      for (const wp of woods) fillRing(wp.ring, '#33461d', wp.holes);
+      const wmask = maskOf(g => { for (const wp of woods) { g.beginPath(); trace(g, wp.ring); if (wp.holes) for (const h of wp.holes) trace(g, h); g.fill('evenodd'); } });
+      const sp = z >= 18 ? 4.6 : z === 17 ? 5.2 : z === 16 ? 6.4 : 8.2;
+      const dLat = sp / 111320, dLng = sp / (111320 * RV_COS);
+      const crowns = [];
+      for (let i = Math.floor(s / dLat); i <= Math.ceil(n / dLat); i++) for (let j = Math.floor(w / dLng); j <= Math.ceil(e / dLng); j++) {
+        const h1 = rvHash(i, j), h2 = rvHash(j + 911, i - 377);
+        const lat = (i + .1 + .8 * h1) * dLat, lng = (j + .1 + .8 * h2) * dLng;
+        const x = px([lat, lng]), y = py([lat, lng]);
+        if (x < -RV_M || y < -RV_M || x > 256 + RV_M || y > 256 + RV_M || !at(wmask, x, y)) continue;
+        const h3 = rvHash(i * 5 + 1, j * 3 + 2);
+        crowns.push({ x, y, r: sp * (.62 + .42 * h3) / mpp, h: h1, burnt: impacts.length && damagedAt(lat, lng) });
+      }
+      crowns.sort((a, b) => a.y - b.y);
+      for (const c of crowns) if (!c.burnt) ctx.drawImage(T.shadow, c.x - c.r * .55, c.y - c.r * .35, c.r * 2.3, c.r * 2.3);
+      for (const c of crowns) {
+        if (c.burnt) { if (c.h < .55) ctx.drawImage(T.burnt, c.x - c.r * .7, c.y - c.r * .7, c.r * 1.4, c.r * 1.4); }
+        else ctx.drawImage(T.crowns[(c.h * T.crowns.length) | 0], c.x - c.r, c.y - c.r, c.r * 2, c.r * 2);
+      }
+    }
+  }
+
+  // 7 ─ shell craters (scorched ground, ejecta ring, dark pit)
+  for (const im of impacts) {
+    const x = px([im.lat, im.lng]), y = py([im.lat, im.lng]), r = Math.max(2, im.r / mpp);
+    const g1 = ctx.createRadialGradient(x, y, r * .2, x, y, r * 1.5);
+    g1.addColorStop(0, 'rgba(34,28,20,.55)'); g1.addColorStop(1, 'rgba(34,28,20,0)');
+    ctx.fillStyle = g1; ctx.beginPath(); ctx.arc(x, y, r * 1.5, 0, 7); ctx.fill();
+    ctx.fillStyle = 'rgba(120,100,70,.55)'; ctx.beginPath(); ctx.arc(x, y, r * .62, 0, 7); ctx.fill();
+    ctx.fillStyle = '#2a2219'; ctx.beginPath(); ctx.arc(x + r * .05, y + r * .06, r * .42, 0, 7); ctx.fill();
+  }
+
+  // 8 ─ roofs: drop shadow, base colour, shaded slope, ridge line, corrugation, outline
+  for (const rf of roofs) {
+    const pts = rf.pts, st = RV_ROOFS[(rf.h * RV_ROOFS.length) | 0];
+    let cx = 0, cy = 0; for (const p of pts) { cx += p[0]; cy += p[1]; } cx /= pts.length; cy /= pts.length;
+    if (cx < -RV_M || cy < -RV_M || cx > 256 + RV_M || cy > 256 + RV_M) continue;
+    const path = () => { ctx.beginPath(); pts.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); };
+    const sh = Math.min(9, rf.hM / mpp);
+    ctx.save(); ctx.translate(sh * .55, sh * .8); path(); ctx.fillStyle = 'rgba(12,14,8,.34)'; ctx.fill(); ctx.restore();
+    path(); ctx.fillStyle = st.base; ctx.fill();
+    if (z >= 15) {
+      ctx.save(); path(); ctx.clip();
+      const ux = Math.cos(rf.ang), uy = Math.sin(rf.ang), nx = -uy, ny = ux, L = 400, sg = (nx + ny) > 0 ? 1 : -1;
+      ctx.beginPath(); ctx.moveTo(cx - ux * L, cy - uy * L); ctx.lineTo(cx + ux * L, cy + uy * L);
+      ctx.lineTo(cx + ux * L + sg * nx * L, cy + uy * L + sg * ny * L); ctx.lineTo(cx - ux * L + sg * nx * L, cy - uy * L + sg * ny * L);
+      ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fill();
+      if (st.metal && z >= 17) {
+        ctx.strokeStyle = 'rgba(255,255,255,.09)'; ctx.lineWidth = .8; const step = Math.max(2, .9 / mpp);
+        for (let t = -L; t < L; t += step) { ctx.beginPath(); ctx.moveTo(cx + ux * t - nx * L, cy + uy * t - ny * L); ctx.lineTo(cx + ux * t + nx * L, cy + uy * t + ny * L); ctx.stroke(); }
+      }
+      ctx.beginPath(); ctx.moveTo(cx - ux * L, cy - uy * L); ctx.lineTo(cx + ux * L, cy + uy * L);
+      ctx.strokeStyle = st.ridge; ctx.lineWidth = Math.max(1, .35 / mpp); ctx.stroke();
+      ctx.restore();
+    }
+    path(); ctx.strokeStyle = 'rgba(22,16,10,.55)'; ctx.lineWidth = .8; ctx.stroke();
+  }
+  // yard trees overhang roofs a little
+  for (const t of yardTrees) {
+    ctx.drawImage(T.shadow, t.x - t.r * .55, t.y - t.r * .35, t.r * 2.3, t.r * 2.3);
+    ctx.drawImage(T.crowns[(t.h * T.crowns.length) | 0], t.x - t.r, t.y - t.r, t.r * 2, t.r * 2);
+  }
+}
+
+// Shell impacts leave a crater and strip the canopy around it (visual; redraws affected tiles)
+function rvAddImpact(latlng, type) {
+  const r = { shell: 16, mortar: 10, fpv: 5 }[type] ?? 8;
+  RV.impacts.push({ lat: latlng.lat, lng: latlng.lng, r });
+  if (RV.impacts.length > 500) RV.impacts.shift();
+  if (!map.hasLayer(realisticLayer)) return;
+  for (const key in realisticLayer._tiles) {
+    const t = realisticLayer._tiles[key], c = t.el, co = t.coords;
+    if (!c?._rvCoords) continue;
+    const W = 256 * Math.pow(2, co.z), x = rvX(latlng.lng, W) - co.x * 256, y = rvY(latlng.lat, W) - co.y * 256;
+    if (x > -RV_M - 40 && y > -RV_M - 40 && x < 256 + RV_M + 40 && y < 256 + RV_M + 40) {
+      const dpr = c.width / 256;
+      rvQueue(() => rvDrawTile(c, co, dpr));
+    }
+  }
+}
+
+// Start in the player's last map mode (realistic by default)
+{ const _saved = localStorage.getItem('map_mode');
+  setMapMode(MAP_MODE_LABELS[_saved] ? _saved : 'realistic'); }
+</script>
+<style>
+  #mc-hud { position: fixed; left: 10px; bottom: 112px; z-index: 9600; width: 258px; background: rgba(10,14,22,.9);
+    border: 1px solid #00b8d4; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.6); font: 11px/1.45 Consolas, monospace;
+    color: #cfd8dc; padding: 8px 10px 9px; pointer-events: none; display: none; }
+  #mc-hud .mc-title { color: #00e5ff; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 10.5px; margin-bottom: 5px;
+    display: flex; justify-content: space-between; }
+  #mc-hud .mc-keys { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin-bottom: 6px; }
+  #mc-hud kbd { display: inline-block; min-width: 16px; padding: 0 4px; border: 1px solid #546e7a; border-bottom-width: 2px; border-radius: 3px;
+    background: #1c2533; color: #e0f7fa; font: 700 10px/15px Consolas, monospace; text-align: center; }
+  #mc-hud .mc-tele { border-top: 1px solid #263238; padding-top: 5px; display: grid; grid-template-columns: auto 1fr; gap: 1px 8px; }
+  #mc-hud .mc-tele span:nth-child(odd) { color: #78909c; }
+  #mc-hud .mc-warn { color: #ffb74d; }
+  #mc-hud .mc-bad { color: #ef5350; }
+  .u-prone { filter: brightness(.82) saturate(.85) drop-shadow(0 1px 1px rgba(0,0,0,.6)) !important; transform: scale(.9); }
+  .leaflet-container.mc-active { cursor: crosshair !important; }
+  .leaflet-container.mc-active .leaflet-interactive { cursor: crosshair !important; }
+</style>
+<div id="mc-hud"></div>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════════
+// MANUAL CONTROL — press E with one of your units selected to take direct control.
+//   foot (infantry):        WASD move · Shift sprint · C prone/cover · mouse aim · LMB fire
+//   crew weapon (mortar/arty): WASD move (slow) · mouse aim · LMB fire mission at cursor
+//   vehicle (tank/IFV/APC): W/S throttle · A/D hull · mouse turret · LMB main gun · R ammo · Space brake
+//   recon drone (UAV team): WASD fly · Shift fast · camera spots what is under it · R return
+//   FPV team:               launches a strike drone — WASD steer · Shift boost · Space detonate
+// The unit keeps using the normal simulation (combat, fog of war, sync, supply).
+// ═══════════════════════════════════════════════════════════════════════════════
+var manualCtl = null;
+const MC_KEYS = new Set(['w', 'a', 's', 'd', 'shift', ' ', 'c', 'r', 'f', 'e', 'escape']);
+const _mcHud = document.getElementById('mc-hud');
+
+function _mcKind(m) {
+  if (VEHICLE_GUN[m._role]) return 'vehicle';
+  if (m._role === 'mavic') return 'mavic';
+  if (m._role === 'fpv') return 'fpv';
+  if (m._role === 'mortar' || m._role === 'artillery') return 'gun';
+  return 'foot';
+}
+// metres → degrees offsets at this latitude
+const _mcOffset = (p, dxM, dyM) => [p[0] + dyM / 111320, p[1] + dxM / (111320 * Math.cos(p[0] * Math.PI / 180))];
+function _mcToast(msg, col = '#ffb74d') {
+  const now = Date.now();
+  if (manualCtl && manualCtl._lastToast === msg && now - manualCtl._lastToastAt < 2500) return;
+  if (manualCtl) { manualCtl._lastToast = msg; manualCtl._lastToastAt = now; }
+  showToast(msg, col);
+}
+
+// Can a ground unit step from → to? Returns {ok, mult, why}
+function _mcPassable(m, from, to) {
+  if (!pointInBoundary(to[0], to[1])) return { ok: false, why: 'Edge of the area of operations' };
+  const veh = !!VEHICLE_ARMOR[m._role];
+  const ter = terrainAt(to);
+  if (veh && ter === 'urban') return { ok: false, why: 'Buildings block the vehicle' };
+  let mult = 1;
+  const wt = waterAt(to);
+  if (wt && !nearBridge(to)) {
+    const wm = waterSpeedMult(wt, m._role);
+    if (wm === 0) return { ok: false, why: wt === 'water' ? 'Cannot enter the water' : 'River too deep to ford here' };
+    mult *= wm;
+  }
+  const ob = _segObstacle(from, to);
+  if (ob) {
+    const om = obstacleSpeedMult(ob, m._role);
+    if (om === 0) return { ok: false, why: _fortBlockMsg(ob, m._role) };
+    manualCtl.slowUntil = Date.now() + 2500; manualCtl.slowMult = om;     // crossing takes a while
+  }
+  if (manualCtl.slowUntil > Date.now()) mult *= manualCtl.slowMult;
+  if (ter === 'forest') mult *= veh ? 0.45 : 0.8;
+  return { ok: true, mult };
+}
+// What the unit is using for cover right now
+function _mcCover(m) {
+  const p = markerPos(m), ter = terrainAt(p);
+  let near = null;
+  if (ter === 'field') for (const [dx, dy] of [[12, 0], [-12, 0], [0, 12], [0, -12]]) {
+    const t = terrainAt(_mcOffset(p, dx, dy)); if (t !== 'field') { near = t; break; }
+  }
+  const base = ter === 'urban' ? 'In building' : ter === 'forest' ? 'Treeline' : near === 'urban' ? 'Behind building' : near === 'forest' ? 'Edge of treeline' : 'Open ground';
+  return { label: base + (m._prone ? ' · prone' : ''), good: ter !== 'field' || near || m._prone };
+}
+
+function toggleManual() {
+  if (manualCtl) { exitManual(); return; }
+  const m = activePanel;
+  if (!m || !allMarkers.includes(m)) { _mcToast('Select one of your units first, then press E'); return; }
+  if (m._side !== userSide && !_adminAuthed) { _mcToast('You can only take control of your own units', '#ef5350'); return; }
+  enterManual(m);
+}
+
+function enterManual(m) {
+  const kind = _mcKind(m);
+  cancelDraw(); exitCombatMode(); closePanel();
+  if (movingMarkers.has(m)) clearRoute(m);
+  const st = { unit: m, kind, keys: new Set(), aim: null, firing: false, follow: true, v: 0, last: performance.now(),
+               lastSync: 0, lastFire: 0, slowUntil: 0, slowMult: 1, aimLine: null, ring: null, drone: null };
+  // drones fly from the crew's position
+  if (kind === 'mavic') {
+    if (m._mavicMission) { _mcToast('Drone already airborne on a mission'); return; }
+    if ((m._mavicCooldownUntil ?? 0) > Date.now()) { _mcToast('Drone still on cooldown'); return; }
+    if (m._mavicBattery < 15 && !m._autoBatterySwap) { _mcToast('Battery too low to launch', '#ef5350'); return; }
+    const p = markerPos(m);
+    const droneMarker = L.marker(p, { icon: mavicDroneIcon(), zIndexOffset: 400, interactive: false }).addTo(map)
+      .bindTooltip('Manual flight', { permanent: true, className: 'fpv-eta-tip', direction: 'right', offset: [10, 0] });
+    // phase 'scanning' at a moving point: the 100 ms drone loop spots targets under the camera,
+    // drains hover battery and forces a return when the battery runs low
+    m._mavicMission = { type: 'manual', phase: 'scanning', lat: p[0], lng: p[1], dstLat: p[0], dstLng: p[1], homeLat: p[0], homeLng: p[1],
+      scanEndsAt: Infinity, hoverUntilBattery: true, hoverSec: 0, returnBatt: 0, droneMarker, routeLine: null,
+      scanCircle: L.circle(p, { radius: MAVIC_GND_RADIUS, color: '#26c6da', fill: true, fillOpacity: 0.08, weight: 1.4, dashArray: '6 4', interactive: false }).addTo(map) };
+    st.drone = { pos: p, vx: 0, vy: 0 };
+    unitLog(m, 'Drone launched — manual flight');
+  } else if (kind === 'fpv') {
+    if (m._drones <= 0) { _mcToast('No FPV drones left — request resupply', '#ef5350'); return; }
+    if ((m._fpvCooldownUntil ?? 0) > Date.now() || m._fpvReadyAt > 0) { _mcToast('FPV crew not ready yet'); return; }
+    m._drones--;
+    const p = markerPos(m);
+    const marker = L.marker(p, { icon: fpvDroneIcon(0), zIndexOffset: 420, interactive: false }).addTo(map);
+    st.drone = { pos: p, vx: 0, vy: 0, hdg: 0, born: Date.now(), lastIntercept: Date.now(), marker };
+    unitLog(m, `FPV launched — manual flight (${m._drones} drones left)`);
+    fbSyncUnit(m);
+  }
+  manualCtl = st;
+  m.getElement()?.querySelector('.soldier-marker')?.classList.add('u-manual');
+  map.dragging.disable(); map.boxZoom?.disable(); map.keyboard?.disable();
+  map.getContainer().classList.add('mc-active');
+  const rangeM = kind === 'gun' ? (ART_RANGE_KM[m._role] ?? 3) * 1000 : kind === 'foot' || kind === 'vehicle' ? unitRangeM(m) : droneSignalRangeM(m);
+  st.ring = L.circle(m.getLatLng(), { radius: rangeM, color: '#00e5ff', weight: 1.2, opacity: .55, fill: false, dashArray: '4 8', interactive: false }).addTo(map);
+  st.aimLine = L.polyline([m.getLatLng(), m.getLatLng()], { color: '#00e5ff', weight: 1.5, opacity: .8, dashArray: '5 6', interactive: false }).addTo(map);
+  map.panTo(st.drone ? st.drone.pos : m.getLatLng());
+  _mcRenderHud(true);
+  showToast(`Manual control: ${ROLES[m._role]?.label ?? m._role} — E or Esc to release`, '#00e5ff');
+  requestAnimationFrame(_mcTick);
+}
+
+function exitManual(reason) {
+  const st = manualCtl; if (!st) return;
+  manualCtl = null;
+  const m = st.unit;
+  if (st.kind === 'mavic' && m._mavicMission?.type === 'manual') {
+    const mis = m._mavicMission;
+    if (mis.phase === 'scanning') {                       // hand the drone back to the autopilot: fly home
+      mis.phase = 'returning'; mis.dstLat = mis.homeLat; mis.dstLng = mis.homeLng;
+      if (mis.scanCircle) { map.removeLayer(mis.scanCircle); mis.scanCircle = null; }
+      mis.droneMarker.setTooltipContent('Returning…');
+    }
+  }
+  if (st.kind === 'fpv' && st.drone?.marker) {
+    map.removeLayer(st.drone.marker);
+    if (!st.drone.done) unitLog(m, 'FPV flight aborted — drone ditched');
+    m._fpvCooldownUntil = Date.now() + 45000 / TIME_SCALE;
+  }
+  m._prone = false;
+  m.getElement()?.querySelector('.soldier-marker')?.classList.remove('u-manual', 'u-prone');
+  for (const l of [st.aimLine, st.ring]) if (l) map.removeLayer(l);
+  map.dragging.enable(); map.boxZoom?.enable(); map.keyboard?.enable();
+  map.getContainer().classList.remove('mc-active');
+  _mcHud.style.display = 'none';
+  if (allMarkers.includes(m)) { fbSyncUnit(m); saveState(); }
+  if (reason) showToast(reason, '#00e5ff');
+}
+
+// ── input ──
+document.addEventListener('keydown', e => {
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  const k = e.key === ' ' ? ' ' : e.key.toLowerCase();
+  if (!manualCtl) {
+    if (k === 'e' && !e.ctrlKey && !e.metaKey && !e.altKey && userSide) { e.preventDefault(); toggleManual(); }
+    return;
+  }
+  if (!MC_KEYS.has(k)) return;
+  e.preventDefault(); e.stopImmediatePropagation();     // keep S/Esc/Enter etc. away from the normal handlers
+  if (k === 'e' || k === 'escape') { exitManual(); return; }
+  if (e.repeat) return;
+  const st = manualCtl, m = st.unit;
+  if (k === 'c' && (st.kind === 'foot' || st.kind === 'gun')) {
+    m._prone = !m._prone;
+    m.getElement()?.querySelector('.soldier-marker')?.classList.toggle('u-prone', m._prone);
+    unitLog(m, m._prone ? 'Went prone — using cover' : 'Up and moving');
+    fbSyncUnit(m);
+  } else if (k === 'r' && st.kind === 'vehicle') {
+    m._ammoType = (m._ammoType ?? 'AP') === 'AP' ? 'HE' : 'AP';
+    _mcToast(`Loaded ${m._ammoType}`, '#ffd54f');
+  } else if (k === 'r' && st.kind === 'mavic') {
+    exitManual('Drone returning to the crew');
+    return;
+  } else if (k === 'f') {
+    st.follow = !st.follow;
+  } else if (k === ' ' && st.kind === 'fpv') {
+    _mcFpvDetonate(st, null);
+    return;
+  }
+  st.keys.add(k);
+}, true);
+document.addEventListener('keyup', e => {
+  if (!manualCtl) return;
+  manualCtl.keys.delete(e.key === ' ' ? ' ' : e.key.toLowerCase());
+  if (e.key === 'Shift') manualCtl.keys.delete('shift');
+}, true);
+window.addEventListener('blur', () => { if (manualCtl) { manualCtl.keys.clear(); manualCtl.firing = false; } });
+{
+  const mc = map.getContainer();
+  mc.addEventListener('mousemove', e => { if (manualCtl) manualCtl.aim = map.mouseEventToLatLng(e); }, true);
+  mc.addEventListener('mousedown', e => {
+    if (!manualCtl || e.button !== 0) return;
+    if (e.target.closest('.leaflet-control')) return;
+    e.preventDefault(); e.stopPropagation();
+    manualCtl.aim = map.mouseEventToLatLng(e); manualCtl.firing = true; manualCtl.clicked = true; // a click is never lost, even between frames
+  }, true);
+  window.addEventListener('mouseup', e => { if (manualCtl && e.button === 0) manualCtl.firing = false; }, true);
+  mc.addEventListener('click', e => { if (manualCtl && !e.target.closest('.leaflet-control')) { e.stopPropagation(); } }, true);
+  mc.addEventListener('contextmenu', e => { if (manualCtl) e.preventDefault(); });
+}
+
+// ── per-frame simulation ──
+function _mcTick(t) {
+  const st = manualCtl; if (!st) return;
+  const m = st.unit;
+  if (!allMarkers.includes(m)) { exitManual('Unit lost — manual control ended'); return; }
+  // fixed 50 ms sub-steps: same result at 144 fps, 30 fps or in a throttled background tab
+  let rem = Math.min(1, Math.max(0, (t - st.last) / 1000)); st.last = t;
+  const K = st.keys;
+  const ix = (K.has('d') ? 1 : 0) - (K.has('a') ? 1 : 0), iy = (K.has('w') ? 1 : 0) - (K.has('s') ? 1 : 0);
+  while (rem > 1e-4) {
+    const dt = Math.min(0.05, rem); rem -= dt;
+    if (st.kind === 'vehicle') _mcVehicle(st, m, dt, K);
+    else if (st.kind === 'mavic') { if (!_mcMavic(st, m, dt, ix, iy, K)) return; }
+    else if (st.kind === 'fpv') { if (!_mcFpv(st, m, dt, ix, iy, K)) return; }
+    else _mcFoot(st, m, dt, ix, iy, K);
+    if (!manualCtl) return;
+  }
+  // aim line + range ring follow the controlled body
+  const from = st.drone ? L.latLng(st.drone.pos) : m.getLatLng();
+  st.ring.setLatLng(st.kind === 'mavic' || st.kind === 'fpv' ? m.getLatLng() : from);
+  if (st.aim && st.kind !== 'mavic' && st.kind !== 'fpv') {
+    const dist = segMeters([from.lat, from.lng], [st.aim.lat, st.aim.lng]);
+    st.aimLine.setLatLngs([from, st.aim]).setStyle({ color: dist > st.ring.getRadius() ? '#ef5350' : '#00e5ff', opacity: .8 });
+  } else st.aimLine.setStyle({ opacity: 0 });
+  // camera: keep the controlled body inside the middle of the screen
+  if (st.follow) {
+    const pt = map.latLngToContainerPoint(from), sz = map.getSize();
+    if (Math.abs(pt.x - sz.x / 2) > sz.x * .18 || Math.abs(pt.y - sz.y / 2) > sz.y * .18) map.panTo(from, { animate: true, duration: .35 });
+  }
+  // keep other clients up to date (throttled)
+  if (performance.now() - st.lastSync > 700 && st.moved) { st.lastSync = performance.now(); st.moved = false; fbSyncUnit(m); saveState(); }
+  if (performance.now() - (st.lastHud || 0) > 120) { st.lastHud = performance.now(); _mcRenderHud(); }
+  requestAnimationFrame(_mcTick);
+}
+
+// Move a ground unit by (dxM, dyM) metres, honouring terrain/obstacles. Returns metres moved.
+function _mcStep(st, m, dxM, dyM) {
+  const p = markerPos(m), q = _mcOffset(p, dxM, dyM);
+  const pass = _mcPassable(m, p, q);
+  if (!pass.ok) { _mcToast(pass.why, '#ef5350'); return 0; }
+  const k = pass.mult;
+  const r = k === 1 ? q : _mcOffset(p, dxM * k, dyM * k);
+  m.setLatLng(r); st.moved = true;
+  return Math.hypot(dxM, dyM) * k;
+}
+
+function _mcFoot(st, m, dt, ix, iy, K) {
+  if (ix || iy) {
+    const sprint = K.has('shift') && !m._prone;
+    let spd = unitSpeedMs(m) * (st.kind === 'foot' ? (sprint ? 3.2 : 1.6) : 1.4) * (m._prone ? 0.3 : 1);
+    if ((m._suppressedUntil ?? 0) > Date.now()) spd *= 0.4;
+    const len = Math.hypot(ix, iy);
+    _mcStep(st, m, ix / len * spd * dt, iy / len * spd * dt);
+    if (m._fortLevel > 0) {                                   // leaving a dug-in position
+      leaveFortPosition(m); m._fortLevel = 0; m._fortifying = false; updateFortBadge(m);
+    }
+  }
+  if ((st.firing || st.clicked) && st.aim) {
+    if (st.kind === 'gun') _mcFireMission(st, m);
+    else _mcRifle(st, m);
+    st.clicked = false;
+  }
+}
+
+// Infantry rifle fire at the cursor: tracers, ammo, hits on enemies near the aim point, reveals the shooter
+function _mcRifle(st, m) {
+  const now = Date.now();
+  if (now - st.lastFire < 650) return;
+  st.lastFire = now;
+  const sols = aliveSoldiers(m).filter(s => s.ammo > 0);
+  if (!sols.length && m._ammo <= 0) { _mcToast('Out of ammunition', '#ef5350'); st.firing = false; return; }
+  const from = markerPos(m), aim = [st.aim.lat, st.aim.lng];
+  const dist = segMeters(from, aim), range = Math.max(unitRangeM(m), 400);
+  if (dist > range * 1.6) { _mcToast(`Beyond effective range (${Math.round(range)} m)`); return; }
+  if (sols.length) sols[0].ammo--; m._ammo = Math.max(0, (m._soldiers?.length ? aliveSoldiers(m).reduce((t, s) => t + s.ammo, 0) : m._ammo - 1));
+  const jit = () => (Math.random() - .5) * Math.min(0.0006, dist / 111320 * .08);
+  for (let i = 0; i < Math.min(4, Math.max(1, aliveSoldiers(m).length)); i++)
+    flyingBullets.push({ marker: L.marker(from, { icon: bulletIcon(), zIndexOffset: 350, interactive: false }).addTo(map),
+      lat: from[0], lng: from[1], dstLat: aim[0] + jit(), dstLng: aim[1] + jit(), born: Date.now(), lifetime: Math.min(900, 150 + dist) });
+  // muzzle flash gives the position away
+  m._spottedUntil = Math.max(m._spottedUntil ?? 0, now + 30000 / TIME_SCALE);
+  const shooters = Math.max(1, aliveSoldiers(m).length || m._count);
+  const acc = Math.max(0.05, (1 - Math.pow(dist / range, 0.7) * 0.85)) * groundVisibilityFactor * (m._prone ? 1.15 : 1);
+  for (const e of [...allMarkers]) {
+    if (e._side === m._side) continue;
+    const ep = markerPos(e), miss = segMeters(ep, aim);
+    if (miss > 14) continue;
+    if (dist > 10 && _losBuildingOnPath(from, ep)) continue;
+    const ter = terrainAt(ep), cover = ter === 'forest' ? 0.45 : ter === 'urban' ? 0.35 : 1;
+    const p = acc * cover * (1 - (FORT_COVER.smallArms[e._fortLevel ?? 0] ?? 0)) * (e._prone ? 0.55 : 1) * (VEHICLE_ARMOR[e._role] ? 0.05 : 1) * (1 - miss / 20);
+    let cas = 0; for (let i = 0; i < shooters; i++) if (Math.random() < p * 0.22) cas++;
+    e._suppressedUntil = Math.max(e._suppressedUntil ?? 0, now + 6000 / TIME_SCALE);
+    if (cas) {
+      const killed = damageUnit(e, cas);
+      unitLog(m, `Engaged ${ROLES[e._role]?.label ?? 'enemy'} at ${Math.round(dist)} m — ${killed ? 'target destroyed' : `hits observed (−${cas})`}`);
+      if (!killed) fbSyncAnyUnit(e);
+    }
+  }
+  fbSyncAnyUnit(m);
+}
+
+// Mortar / artillery: aimed fire mission at the cursor
+function _mcFireMission(st, m) {
+  st.firing = false; st.clicked = false;
+  if (m._artPending) { _mcToast('Previous mission still in progress'); return; }
+  if (m._ammo <= 0) { _mcToast('No rounds left — request ammunition', '#ef5350'); return; }
+  const maxKm = ART_RANGE_KM[m._role] ?? 3, dKm = segMeters(markerPos(m), [st.aim.lat, st.aim.lng]) / 1000;
+  if (dKm > maxKm) { _mcToast(`Out of range — max ${maxKm} km (${dKm.toFixed(2)} km)`, '#ef5350'); return; }
+  const aim = st.aim;
+  m._taskQueue = [];
+  fetchElevation(aim.lat, aim.lng).finally(() => startArtilleryPrep(m, aim));
+}
+
+function _mcVehicle(st, m, dt, K) {
+  const maxF = unitSpeedMs(m), maxR = Math.min(4, maxF * .3);
+  const thr = (K.has('w') ? 1 : 0) - (K.has('s') ? 1 : 0);
+  if (m._immobilized) st.v = 0;
+  else if (K.has(' ')) st.v -= Math.sign(st.v) * Math.min(Math.abs(st.v), 9 * dt);
+  else if (thr) st.v = Math.max(-maxR, Math.min(maxF, st.v + thr * (thr * st.v < 0 ? 7 : 2.6) * dt));
+  else st.v -= Math.sign(st.v) * Math.min(Math.abs(st.v), 1.8 * dt);                  // rolling resistance
+  const turn = (K.has('d') ? 1 : 0) - (K.has('a') ? 1 : 0);
+  const turnRate = (m._role === 'tank' ? 38 : 46) * (Math.abs(st.v) > 0.3 ? 1 : 0.8);   // tracked/wheeled pivot
+  if (turn && !m._immobilized) m._heading = ((m._heading ?? 0) + turn * turnRate * dt * (st.v < -0.1 ? -1 : 1) + 360) % 360;
+  if (Math.abs(st.v) > 0.01) {
+    const h = (m._heading ?? 0) * Math.PI / 180;
+    const moved = _mcStep(st, m, Math.sin(h) * st.v * dt, Math.cos(h) * st.v * dt);
+    if (!moved) st.v = 0;
+  }
+  // turret traverses toward the cursor
+  if (st.aim) {
+    const want = bearingDeg(markerPos(m), [st.aim.lat, st.aim.lng]);
+    const cur = m._turretHdg ?? m._heading ?? 0, diff = ((want - cur + 540) % 360) - 180;
+    const rate = (m._role === 'tank' ? 32 : 60) * dt;
+    m._turretHdg = (cur + Math.max(-rate, Math.min(rate, diff)) + 360) % 360;
+    st.turretErr = Math.abs(diff);
+  }
+  applyUnitOrientation(m);
+  if ((st.firing || st.clicked) && st.aim) {
+    st.clicked = false;
+    const gun = VEHICLE_GUN[m._role], now = Date.now();
+    const interval = m._role === 'tank' ? 0 : (gun.burstFireMs ?? 300);
+    if (now - st.lastFire < interval) return;
+    if ((st.turretErr ?? 99) > 4) { _mcToast('Turret still traversing…'); return; }
+    const dist = segMeters(markerPos(m), [st.aim.lat, st.aim.lng]);
+    if (dist > gun.rangeM * 1.25) { _mcToast(`Out of range — ${gun.label} ${gun.rangeM} m`, '#ef5350'); st.firing = false; return; }
+    if ((m._reloadingUntil ?? 0) > now) { if (m._role === 'tank') st.firing = false; return; }
+    if (m._ammo <= 0) { _mcToast('Out of ammunition', '#ef5350'); st.firing = false; return; }
+    st.lastFire = now;
+    const sc = Math.min(12, dist / 100), a = Math.random() * Math.PI * 2, r = Math.random() * sc;
+    executeHEFire(m, L.latLng(_mcOffset([st.aim.lat, st.aim.lng], Math.cos(a) * r, Math.sin(a) * r)));
+    m._spottedUntil = Math.max(m._spottedUntil ?? 0, now + 60000 / TIME_SCALE);
+    if (m._role === 'tank') st.firing = false;                  // single shots: click again after reload
+  }
+}
+
+function _mcMavic(st, m, dt, ix, iy, K) {
+  const mis = m._mavicMission;
+  if (!mis || mis.type !== 'manual' || mis.phase !== 'scanning') { exitManual(mis ? 'Battery low — drone returning to the crew' : 'Drone lost'); return false; }
+  const d = st.drone, target = MAVIC_SPD * (K.has('shift') ? 1.45 : 1);
+  const len = Math.hypot(ix, iy) || 1;
+  d.vx += ((ix / len) * target * (ix || iy ? 1 : 0) - d.vx) * Math.min(1, 3 * dt);
+  d.vy += ((iy / len) * target * (ix || iy ? 1 : 0) - d.vy) * Math.min(1, 3 * dt);
+  const step = Math.hypot(d.vx, d.vy) * dt;
+  if (step > 0.001) {
+    const q = _mcOffset(d.pos, d.vx * dt, d.vy * dt), sig = droneSignalRangeM(m);
+    if (segMeters(markerPos(m), q) > sig) { _mcToast(`Signal limit — ${(sig / 1000).toFixed(1)} km from the operator`, '#ef5350'); d.vx = d.vy = 0; }
+    else {
+      d.pos = q;
+      m._mavicBattery = Math.max(0, m._mavicBattery - MAVIC_BATT_PER_METER * step);
+    }
+  }
+  mis.lat = mis.dstLat = d.pos[0]; mis.lng = mis.dstLng = d.pos[1];
+  mis.droneMarker.setLatLng(d.pos);
+  mis.scanCircle?.setLatLng(d.pos);
+  return true;
+}
+
+function _mcFpv(st, m, dt, ix, iy, K) {
+  const d = st.drone, now = Date.now();
+  const target = K.has('shift') ? 55 : 36;                    // m/s
+  const len = Math.hypot(ix, iy) || 1, on = ix || iy ? 1 : 0;
+  d.vx += ((ix / len) * target * on - d.vx) * Math.min(1, 2.2 * dt);
+  d.vy += ((iy / len) * target * on - d.vy) * Math.min(1, 2.2 * dt);
+  const sp = Math.hypot(d.vx, d.vy);
+  if (sp > 0.5) {
+    d.pos = _mcOffset(d.pos, d.vx * dt, d.vy * dt);
+    d.hdg = (Math.atan2(d.vx, d.vy) * 180 / Math.PI + 360) % 360;
+    const el = d.marker.getElement()?.firstElementChild; if (el) el.style.transform = `rotate(${Math.round(d.hdg)}deg)`;
+  }
+  d.marker.setLatLng(d.pos);
+  const left = 300 - (now - d.born) / 1000;
+  if (left <= 0) { d.done = true; unitLog(m, 'FPV battery depleted — drone lost'); exitManual('FPV battery depleted'); return false; }
+  if (segMeters(markerPos(m), d.pos) > droneSignalRangeM(m)) { d.done = true; unitLog(m, 'FPV lost signal — drone crashed'); exitManual('FPV lost signal'); return false; }
+  // enemy infantry may shoot it down (checked once a second, as for autopilot FPVs)
+  if (now - d.lastIntercept > 1000) {
+    d.lastIntercept = now;
+    const shooters = allMarkers.filter(e => e._side !== m._side && e._role === 'infantry' && segMeters(markerPos(e), d.pos) <= 100);
+    if (shooters.length && Math.random() < 0.25) { d.done = true; unitLog(m, 'FPV shot down'); exitManual('FPV shot down!'); return false; }
+  }
+  // flying into a unit = strike
+  for (const e of allMarkers) {
+    if (e._side === m._side) continue;
+    if (segMeters(markerPos(e), d.pos) < (VEHICLE_ARMOR[e._role] ? 9 : 7)) { _mcFpvDetonate(st, e); return false; }
+  }
+  return true;
+}
+function _mcFpvDetonate(st, target) {
+  const m = st.unit, d = st.drone; if (!d || d.done) return;
+  d.done = true;
+  if (target) {
+    applyFPVImpact(m, target, false);
+  } else {
+    const ll = L.latLng(d.pos);
+    showExplosion(ll, 70); showCrater(ll, 'fpv');
+    let hits = 0;
+    for (const e of [...allMarkers]) {
+      if (e._side === m._side || segMeters(markerPos(e), d.pos) > 25) continue;
+      if (VEHICLE_ARMOR[e._role]) { if (Math.random() > VEHICLE_ARMOR[e._role].fpv) { damageUnit(e, 1); hits++; } }
+      else { damageUnit(e, 1 + Math.floor(Math.random() * 2)); hits++; }
+      if (allMarkers.includes(e)) fbSyncAnyUnit(e);
+    }
+    unitLog(m, `FPV detonated · ${fmtDist(segMeters(markerPos(m), d.pos))} from the crew${hits ? ` · ${hits} unit(s) hit` : ''}`);
+  }
+  exitManual('FPV strike delivered');
+}
+
+// ── HUD: always-visible keybinds + live telemetry while in manual mode ──
+const _MC_BINDS = {
+  foot:    [['W A S D', 'Move'], ['Shift', 'Sprint'], ['C', 'Go prone / get up (cover)'], ['Mouse', 'Aim'], ['LMB', 'Fire (hold)'], ['F', 'Camera follow'], ['E / Esc', 'Release control']],
+  gun:     [['W A S D', 'Displace (slow)'], ['C', 'Go prone / get up'], ['Mouse', 'Aim'], ['LMB', 'Fire mission at cursor'], ['F', 'Camera follow'], ['E / Esc', 'Release control']],
+  vehicle: [['W / S', 'Throttle / reverse'], ['A / D', 'Turn hull'], ['Space', 'Brake'], ['Mouse', 'Traverse turret'], ['LMB', 'Fire main gun (IFV/APC: hold)'], ['R', 'Switch AP / HE'], ['F', 'Camera follow'], ['E / Esc', 'Release control']],
+  mavic:   [['W A S D', 'Fly'], ['Shift', 'Fast'], ['R', 'Return to crew'], ['F', 'Camera follow'], ['E / Esc', 'Release (drone returns)']],
+  fpv:     [['W A S D', 'Steer'], ['Shift', 'Boost'], ['Space', 'Detonate here'], ['—', 'Fly into a target to strike'], ['F', 'Camera follow'], ['E / Esc', 'Abort (drone lost)']],
+};
+function _mcRenderHud(full) {
+  const st = manualCtl; if (!st) return;
+  const m = st.unit, now = Date.now(), rows = [];
+  const kmh = v => `${Math.round(Math.abs(v) * 3.6)} km/h`;
+  if (st.kind === 'vehicle') {
+    rows.push(['Speed', kmh(st.v) + (st.v < -0.1 ? ' (rev)' : '')], ['Hull / turret', `${Math.round(m._heading ?? 0)}° / ${Math.round(m._turretHdg ?? 0)}°`],
+              ['Ammo', `${m._ammo} ${m._ammoType ?? 'AP'}`]);
+    const rl = Math.max(0, ((m._reloadingUntil ?? 0) - now) / 1000);
+    rows.push(['Gun', rl > 0 ? `<span class="mc-warn">reloading ${rl.toFixed(1)}s</span>` : (st.turretErr ?? 0) > 4 ? '<span class="mc-warn">traversing</span>' : 'ready']);
+    if (m._immobilized) rows.push(['Status', '<span class="mc-bad">IMMOBILIZED</span>']);
+  } else if (st.kind === 'mavic') {
+    const sig = droneSignalRangeM(m), dist = segMeters(markerPos(m), st.drone.pos);
+    rows.push(['Speed', kmh(Math.hypot(st.drone.vx, st.drone.vy))], ['Battery', `${Math.round(m._mavicBattery)}%`],
+              ['Signal', `<span class="${dist > sig * .85 ? 'mc-warn' : ''}">${Math.round(100 - dist / sig * 100)}%</span> · ${fmtDist(dist)}`],
+              ['Spotted now', String(allMarkers.filter(e => e._side !== m._side && (e._spottedUntil ?? 0) > now).length)]);
+  } else if (st.kind === 'fpv') {
+    const sig = droneSignalRangeM(m), dist = segMeters(markerPos(m), st.drone.pos), left = Math.max(0, 300 - (now - st.drone.born) / 1000);
+    rows.push(['Speed', kmh(Math.hypot(st.drone.vx, st.drone.vy))], ['Flight time', `${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`],
+              ['Signal', `<span class="${dist > sig * .85 ? 'mc-warn' : ''}">${Math.round(100 - dist / sig * 100)}%</span> · ${fmtDist(dist)}`], ['Drones left', String(m._drones)]);
+  } else {
+    const cv = _mcCover(m);
+    rows.push(['Posture', m._prone ? 'Prone' : 'Standing'], ['Cover', `<span class="${cv.good ? '' : 'mc-warn'}">${cv.label}</span>`], ['Ammo', String(m._ammo)]);
+    if (st.kind === 'gun') rows.push(['Mission', m._artPending ? `<span class="mc-warn">${now < m._artPending.prepEndsAt ? 'preparing' : 'in flight'}</span>` : 'ready']);
+    if ((m._suppressedUntil ?? 0) > now) rows.push(['Status', '<span class="mc-bad">SUPPRESSED</span>']);
+  }
+  if (st.aim && (st.kind === 'foot' || st.kind === 'gun' || st.kind === 'vehicle'))
+    rows.push(['Target range', fmtDist(segMeters(markerPos(m), [st.aim.lat, st.aim.lng]))]);
+  if (full || !st._hudBuilt) {
+    _mcHud.innerHTML = `<div class="mc-title"><span>⌖ Manual · ${ROLES[m._role]?.label ?? m._role}</span><span id="mc-follow"></span></div>
+      <div class="mc-keys">${_MC_BINDS[st.kind].map(([k, d]) => `<span>${k.split(' / ').map(x => x.split(' ').map(y => `<kbd>${y}</kbd>`).join('')).join(' / ')}</span><span>${d}</span>`).join('')}</div>
+      <div class="mc-tele" id="mc-tele"></div>`;
+    _mcHud.style.display = 'block'; st._hudBuilt = true;
+  }
+  document.getElementById('mc-tele').innerHTML = rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('');
+  document.getElementById('mc-follow').textContent = st.follow ? 'CAM ●' : 'CAM ○';
+}
+</script>
 </body>
 </html>
