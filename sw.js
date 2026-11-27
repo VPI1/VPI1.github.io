@@ -6,9 +6,10 @@ const CACHE  = 'tactical-map-sw-v1';
 const S_KEY  = '/sw-state';
 const E_KEY  = '/sw-events';
 
-const TIME_SCALE = 20;
-const WALK_MS    = 1.111 * TIME_SCALE;   // m/s walking speed (game scale)
-const MAVIC_SPD  = 13.9  * TIME_SCALE;   // m/s mavic speed   (game scale)
+const TIME_SCALE = 1;    // must match index.html (real time since RESTORE6)
+const WALK_MS    = 1.111 * TIME_SCALE;   // m/s infantry walking speed
+const MAVIC_SPD  = 13.9  * TIME_SCALE;   // m/s mavic speed
+const ROLE_SPD_MULT = { tank: 11.25, ifv: 16.2, apc: 20.0, artillery: 0.5, mortar: 0.65 }; // = _UNIT_SPD_MULT in index.html
 const TICK_MS    = 1000;                  // real-world tick interval
 
 let tickTimer = null;
@@ -77,7 +78,7 @@ function advance(state, deltaMs, now, events) {
 
     // ── move along route ──
     if (u.remainingRoute?.length >= 2) {
-      let budget = WALK_MS * (deltaMs / 1000);
+      let budget = WALK_MS * (ROLE_SPD_MULT[u.role] ?? 1) * (deltaMs / 1000);
       let route  = u.remainingRoute;
       let seg = 0, t = 0;
       while (budget > 0 && seg < route.length - 1) {
