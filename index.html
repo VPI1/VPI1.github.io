@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <title>Tactical Map</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%2342a5f5' stroke='%23e0e0e0' stroke-width='1.5'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
@@ -2424,6 +2424,7 @@ function spawnSuppressTracers(attacker, target) {
   const jitter = () => (Math.random() - 0.5) * 0.0006; // wider spread than firefight
   function burst() {
     if (Date.now() >= endAt || !allMarkers.includes(attacker) || !allMarkers.includes(target)) return;
+    if (typeof BAL !== 'undefined') { BAL.volley(attacker, target, { ambient: true }); setTimeout(burst, 260); return; }
     const posB = markerPos(target);
     for (let i = 0; i < 4; i++) {
       const marker = L.marker([posA[0] + jitter()*0.3, posA[1] + jitter()*0.3],
@@ -2541,9 +2542,16 @@ function executeHEFire(attacker, latlng, opts = {}) {
     }
     latlng = L.latLng(pt);
   }
-  { const _posA = markerPos(attacker); const _spd = _isAP ? 900 : 350;
+  // the round flies at its real muzzle velocity; what it does happens when it lands
+  const _kind = _gun ? (attacker._role === 'tank' ? (_isAP ? 'tankAP' : 'tankHE') : 'ac') : 'tankHE';
+  let _flight = 0;
+  if (typeof BAL !== 'undefined') _flight = BAL.fireRound({ from: GFX.muzzleLL?.(attacker) ?? markerPos(attacker), to: pt, kind: _kind, side: attacker._side, shooter: attacker, tracer: true, mainGun: true, impact: 'none' });
+  else { const _posA = markerPos(attacker); const _spd = _isAP ? 900 : 350;
     const _hsm = L.marker(_posA, { icon: shellIcon(!_isAP), zIndexOffset: 400, interactive: false }).addTo(map);
     flyingShells.push({ marker: _hsm, lat: _posA[0], lng: _posA[1], dstLat: pt[0], dstLng: pt[1], speed: _spd, unit: attacker, _isVehicle: true, _isHE: !_isAP }); }
+  fbSyncAnyUnit(attacker);
+  const _land = () => {
+  if (typeof BAL !== 'undefined' && !_aimHit) BAL.impact({ to: pt, kind: _kind, impact: _isAP ? 'dirt' : attacker._role === 'tank' ? 'heBig' : 'he' });
   const now_he = Date.now();
   const zone = L.circle(latlng, {
     radius: splashR, color: _isAP ? '#90a4ae' : '#ff8c00', fill: true,
@@ -2598,7 +2606,8 @@ function executeHEFire(attacker, latlng, opts = {}) {
       fbSyncAnyUnit(tgt);
     }
   }
-  fbSyncAnyUnit(attacker);
+  };
+  setTimeout(_land, _flight);
 }
 
 function executeAreaSuppress(attacker, latlng) {
@@ -2631,7 +2640,8 @@ function executeAreaSuppress(attacker, latlng) {
   // Animate burst of tracers from attacker to impact zone
   const posA = markerPos(attacker);
   const jitter = () => (Math.random() - 0.5) * 0.0008;
-  for (let wave = 0; wave < 4; wave++) {
+  if (typeof BAL !== 'undefined') for (let w = 0; w < 4; w++) setTimeout(() => BAL.volleyAt(attacker, latlng, { shooters: 6, spread: 8, mgRounds: 6, rounds: 2 }), w * 300);
+  else for (let wave = 0; wave < 4; wave++) {
     setTimeout(() => {
       for (let i = 0; i < 4; i++) {
         const marker = L.marker([posA[0], posA[1]],
@@ -3071,7 +3081,7 @@ function _buildActTab(m, now, moving) {
       <button class="padj" onclick="_pa('adj+1')">+</button>
     </div>`;
   } else {
-    h += `<div class="pb-note">Right-click the map to move · Shift+right-click adds waypoints.</div>`;
+    h += `<div class="pb-note">${_TOUCH_UI ? 'Tap the map to move · long-press adds waypoints.' : 'Right-click the map to move · Shift+right-click adds waypoints.'}</div>`;
   }
 
   if (m._role === 'infantry') {
@@ -4221,8 +4231,10 @@ function fightTick(attacker, defender) {
     }
   }
 
-  spawnBullets(attacker, defender);
-
+  // the rounds fly first; what they do happens when they arrive
+  const _flightMs = typeof fireExchange === 'function' ? fireExchange(attacker, defender, defResponding) : (spawnBullets(attacker, defender), 0);
+  const _resolve = () => {
+  if (!allMarkers.includes(attacker) || !allMarkers.includes(defender)) return;
   if (_rng() < inconclusiveChance) {
     const distLabel = distM < 100 ? 'close range' : distM < 300 ? 'medium range' : 'long range';
     unitLog(attacker, `Exchange vs ${ROLES[defender._role]?.label ?? 'enemy'} (${distLabel}): inconclusive`);
@@ -4358,6 +4370,8 @@ function fightTick(attacker, defender) {
   if (aDestroyed || dDestroyed) { endFight(attacker); return; }
   if (VEHICLE_GUN[attacker._role] && (attacker._fireMode ?? 'auto') === 'single') { endFight(attacker); return; }
   if (activePanel === attacker || activePanel === defender) renderPanel();
+  };
+  setTimeout(_resolve, _flightMs);
 }
 
 function startFight(attacker, defender) {
@@ -6300,6 +6314,8 @@ map.on('click', (e) => {
   if (!drawMode) {
     // Guard: if click originated from a marker (within last 200ms), don't steal focus
     if (Date.now() - _markerClickAt < 200) return;
+    // touch: a tap on the ground moves the selected units
+    if (_TOUCH_UI && typeof _touchTap === 'function' && _touchTap(e)) return;
     // LMB on empty ground clears the selection (Shift keeps it); orders are given with RMB
     if (!e.originalEvent?.shiftKey) { selClear(); closePanel(); setStatus(''); }
     return;
@@ -7594,7 +7610,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-RESET8';
+const VERSION = '2026-11-28-SFX9';
   const GLOBAL_RESET_TS = 1795874315875; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -10305,7 +10321,7 @@ function rvQueue(fn) {
 
 const RealisticLayer = L.GridLayer.extend({
   createTile(coords, done) {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(matchMedia('(pointer: coarse)').matches ? 1.5 : 2, window.devicePixelRatio || 1);
     const c = rvCanvas(256 * dpr, 256 * dpr);
     c.style.width = c.style.height = '256px';
     c._rvCoords = coords;
@@ -11183,20 +11199,23 @@ function _mcRifle(st, m) {
   if (dist > range * 1.6) { _mcToast(`Beyond effective range (${Math.round(range)} m)`); return; }
   if (sols.length) sols[0].ammo--; m._ammo = Math.max(0, (m._soldiers?.length ? aliveSoldiers(m).reduce((t, s) => t + s.ammo, 0) : m._ammo - 1));
   const jit = () => (Math.random() - .5) * Math.min(0.0006, dist / 111320 * .08);
-  for (let i = 0; i < Math.min(4, Math.max(1, aliveSoldiers(m).length)); i++)
+  const _aimLL = L.latLng(aim[0], aim[1]);
+  let _ft = 0;
+  if (typeof BAL !== 'undefined') _ft = BAL.volleyAt(m, _aimLL, { shooters: 4, spread: .6 });
+  else for (let i = 0; i < Math.min(4, Math.max(1, aliveSoldiers(m).length)); i++)
     flyingBullets.push({ marker: L.marker(from, { icon: bulletIcon(), zIndexOffset: 350, interactive: false }).addTo(map),
       lat: from[0], lng: from[1], dstLat: aim[0] + jit(), dstLng: aim[1] + jit(), born: Date.now(), lifetime: Math.min(900, 150 + dist) });
   // muzzle flash gives the position away
   m._spottedUntil = Math.max(m._spottedUntil ?? 0, now + 30000 / TIME_SCALE);
   const shooters = Math.max(1, aliveSoldiers(m).length || m._count);
   const acc = Math.max(0.05, (1 - Math.pow(dist / range, 0.7) * 0.85)) * groundVisibilityFactor * (m._prone ? 1.15 : 1);
-  for (const e of [...allMarkers]) {
+  setTimeout(() => { for (const e of [...allMarkers]) {
     if (e._side === m._side) continue;
     const ep = markerPos(e), miss = segMeters(ep, aim);
     if (miss > 14) continue;
     if (dist > 10 && _losBuildingOnPath(from, ep)) continue;
     if (VEHICLE_ARMOR[e._role]) {
-      const vh = vehHitTest(e, st.aim, L.latLng(from[0], from[1]));
+      const vh = vehHitTest(e, _aimLL, L.latLng(from[0], from[1]));
       if (!vh) continue;
       let h = 0; for (let i = 0; i < shooters; i++) if (Math.random() < acc * 0.6) h++;
       if (h) applyVehicleHit(e, resolveVehicleHit(e, 'rifle', from, vh), m);
@@ -11211,7 +11230,7 @@ function _mcRifle(st, m) {
       unitLog(m, `Engaged ${ROLES[e._role]?.label ?? 'enemy'} at ${Math.round(dist)} m — ${killed ? 'target destroyed' : `hits observed (−${cas})`}`);
       if (!killed) fbSyncAnyUnit(e);
     }
-  }
+  } }, _ft);
   fbSyncAnyUnit(m);
 }
 
@@ -11525,7 +11544,7 @@ function _selStatus() {
   const sol = ms.reduce((t, m) => t + (m._selPartial ? m._selectedSoldierIds.size : 0), 0), units = ms.filter(m => !m._selPartial).length;
   const what = [units ? `${units} unit${units > 1 ? 's' : ''}` : '', sol ? `${sol} soldier${sol > 1 ? 's' : ''}` : ''].filter(Boolean).join(' + ');
   const sq = ms.length === 1 && canSplitUnit(ms[0]) ? ' · double-click: whole squad' : '';
-  setStatus(`${what} selected · RMB move · Shift+RMB waypoint${sq} · MMB drag pans`);
+  setStatus(_TOUCH_UI ? `${what} selected · tap the map to move · long-press: waypoint${sq.replace('double-click', 'double-tap')}` : `${what} selected · RMB move · Shift+RMB waypoint${sq} · MMB drag pans`);
 }
 
 // the squad a unit belongs to: the original squad and every team detached from it
@@ -11546,11 +11565,11 @@ function onUnitClick(m, e) {
   const fig = oe?.target?.closest?.('.u-f'), onTag = !!oe?.target?.closest?.('.u-tag');
   const al = aliveSoldiers(m);
   let sid = null;
-  if (fig && !onTag && canSplitUnit(m) && al.length > 1) {
+  if (fig && !onTag && canSplitUnit(m) && al.length > 1 && !_TOUCH_UI) {   // touch: a tap takes the whole unit
     const i = [...m.getElement().querySelectorAll('.u-f')].indexOf(fig);
     sid = al[i]?.id ?? null;
   }
-  if (oe?.shiftKey) { if (sid != null) selToggleSoldier(m, sid); else selToggleUnit(m); }
+  if (oe?.shiftKey || window._touchMulti) { if (sid != null) selToggleSoldier(m, sid); else selToggleUnit(m); }
   else { selClear(); if (sid != null) selSoldiers(m, [sid]); else selUnit(m); }
   if (selectedMarkers.has(m)) selectForRoute(m, true);
   else if (activePanel === m) closePanel();
@@ -12883,7 +12902,7 @@ const FX = (() => {
   let raf = 0, hidden = false;
   function frame(now) {
     raf = 0;
-    const k = Math.max(_ppmNow(), 1.1), q = k > 9 ? .5 : 1;
+    const k = Math.max(_ppmNow(), 1.1), q = (k > 9 || _TOUCH_UI) ? .5 : 1;
     if (q !== dpr) { dpr = q; resize(); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     if (!hidden && parts.length) {
@@ -12957,6 +12976,12 @@ function muzzle(m, he) {
   for (let i = 0; i < (how ? 10 : 3); i++) { const a = rnd() * 6.28, s = rnd() * (how ? 6 : 2); FX.emit({ t: how ? 'dust' : 'smoke', lat, lng, vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 2, r0: how ? 1 : .3, r1: how ? 5 : 1.6, a0: .4, life: 3 + rnd() * 2, wind: 1, rot: true, minPx: 4 }); }
 }
 GFX.muzzle = muzzle;
+GFX.muzzleLL = m => {                                  // where the main gun's barrel ends, right now
+  const M = GFX.model(m._role, m._side); if (!M) return null;
+  const ll = visLL(m), h = m._heading ?? 0, rel = ((m._turretHdg ?? h) - h) * D2R;
+  const [px, py] = M.geo.piv, b = M.geo.barrel, muz = py - b[1], bx = (b[0] + b[2]) / 2 - px;
+  return hullLL(ll, h, px + bx * Math.cos(rel) + muz * Math.sin(rel), py + bx * Math.sin(rel) - muz * Math.cos(rel));
+};
 // every new projectile flashes the gun that fired it
 { const push = Array.prototype.push;
   flyingShells.push = function (...items) { for (const s of items) { try { if (s.unit && allMarkers.includes(s.unit)) muzzle(s.unit, s._isHE); } catch (e) {} } return push.apply(this, items); }; }
@@ -12997,7 +13022,7 @@ function drawSeg(g, coords, s) {
 const segBB = s => s.bb ?? (s.bb = [Math.min(s.a[0], s.b[0]) - .0001, Math.min(s.a[1], s.b[1]) - .00015, Math.max(s.a[0], s.b[0]) + .0001, Math.max(s.a[1], s.b[1]) + .00015]);
 const tileBB = (c, co) => c._bb ?? (c._bb = (() => { const nw = map.unproject([co.x * 256 - 96, co.y * 256 - 96], co.z), se = map.unproject([co.x * 256 + 352, co.y * 256 + 352], co.z); return [se.lat, nw.lng, nw.lat, se.lng]; })());
 const bbHit = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-const tileCtx = c => c._g ?? (() => { const dpr = Math.min(2, devicePixelRatio || 1); c.width = c.height = 256 * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr); return (c._g = g); })();
+const tileCtx = c => c._g ?? (() => { const dpr = Math.min(matchMedia('(pointer: coarse)').matches ? 1 : 2, devicePixelRatio || 1); c.width = c.height = 256 * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr); return (c._g = g); })();
 const TrackLayer = L.GridLayer.extend({
   createTile(coords) {
     const c = document.createElement('canvas'); c.width = c.height = 1;
@@ -13285,6 +13310,71 @@ setInterval(tick, 200);
   .gfx-far .u-grp, .gfx-far .soldier-marker.u-grp:hover, .gfx-far .u-veh .v-art, .gfx-far .u-veh .veh-gun > img:first-child, .gfx-far .v-wreck .v-art { filter: none !important; }
   .gfx-vfar .u-moving .fg { animation: none !important; } .gfx-vfar .u-firing .u-f::before { animation: none !important; }
   .routes-many .route-flow { animation: none !important; }
+  /* projectile streaks above the units */
+  #tr-canvas { position: absolute; left: 0; top: 0; z-index: 452; pointer-events: none; }
+  /* sound popover */
+  #snd-pop { position: fixed; z-index: 9500; display: none; width: 176px; padding: 10px 12px 12px; background: var(--ui-bg); border: 1px solid var(--ui-line2); border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45); color: var(--ui-text); font: 500 12px/1.3 var(--ui-font); }
+  #snd-pop.show { display: block; }
+  #snd-pop .sp-h { font: 700 10px/1 var(--ui-font); letter-spacing: .2em; text-transform: uppercase; color: var(--ui-dim); margin-bottom: 8px; }
+  #snd-pop .sp-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; cursor: pointer; }
+  #snd-pop input[type=checkbox], #snd-pop input[type=range] { accent-color: var(--ui-acc); }
+  #snd-pop input[type=range] { width: 100%; }
+  #snd-pop .sp-v { text-align: right; color: var(--ui-dim); font-variant-numeric: tabular-nums; }
+  #rail-toggle { display: none !important; }
+  .hud-multi { margin-left: 8px; display: flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 20px; border: 1px solid var(--ui-line2); background: rgba(255,255,255,.05);
+    color: #cfd5dc; font: 600 10.5px/1 var(--ui-font); letter-spacing: 0; text-transform: none; }
+  .hud-multi svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+  .hud-multi.on { color: var(--ui-acc); border-color: rgba(229,180,64,.6); background: rgba(229,180,64,.12); }
+  /* touch screens: no hover tooltips or key badges, no zoom buttons (pinch instead), lighter rendering */
+  .gfx-touch .u-grp, .gfx-touch .soldier-marker.u-grp:hover { filter: none !important; }
+  .gfx-touch .route-flow { animation: none !important; }
+  @media (hover: none) and (pointer: coarse) {
+    .leaflet-control-zoom { display: none !important; }
+    .ord .ord-k { display: none; }
+    .tb-btn::after { display: none !important; }
+    .ord .ord-b { width: 52px; height: 46px; }
+  }
+  /* phones */
+  @media (max-width: 760px) {
+    #ui-top-l { left: 6px; top: 6px; gap: 5px; } #ui-top-r { right: 6px; top: 6px; gap: 5px; }
+    .ui-pill, #cas-box, #clock-widget { padding: 6px 9px !important; font-size: 11px !important; }
+    .ui-brand { font-size: 0 !important; gap: 0 !important; } .ui-brand small { display: none; }
+    #ui-side { font-size: 0 !important; gap: 0 !important; } #ui-side span { display: none; }
+    #cas-box .cas-title { display: none; } #cas-box { gap: 7px !important; }
+    #weather-widget { display: none !important; }
+    #perf-box { top: 46px; left: 6px; transform: scale(.88); transform-origin: top left; }
+    #toolbar { top: 48px !important; right: 6px !important; transform: none !important; max-height: calc(100vh - var(--hud-h, 0px) - 70px); overflow-y: auto; scrollbar-width: none; }
+    #toolbar.collapsed > *:not(#rail-toggle) { display: none !important; }
+    #rail-toggle { display: grid !important; }
+    .tb-btn { width: 40px; height: 40px; }
+    #unit-panel { left: 0 !important; right: 0 !important; bottom: 0 !important; transform: none !important; max-width: none !important;
+      flex-direction: column-reverse !important; align-items: stretch !important; gap: 6px !important; padding: 0 6px calc(6px + env(safe-area-inset-bottom)); }
+    .hud-right { width: auto !important; gap: 6px; }
+    .hud-orders { max-width: none !important; min-width: 0 !important; width: auto !important; }
+    .hud-card { border-radius: 12px; }
+    .hud-h { padding: 8px 12px 6px; }
+    .hud-grid { flex-wrap: nowrap; overflow-x: auto; padding: 6px 10px 10px; gap: 8px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .hud-grid::-webkit-scrollbar { display: none; }
+    .ord { width: 56px; flex: 0 0 auto; } .ord svg { width: 22px; height: 22px; } .ord .ord-l { font-size: 9.5px; }
+    .hud-tip { min-height: 0; padding: 6px 12px 8px; font-size: 11px; }
+    .hud-unit { padding: 10px 12px 6px; }
+    .hu-port { width: 54px; height: 54px; flex-basis: 54px; border-radius: 10px; } .hu-port svg { width: 52px; height: 52px; }
+    .hu-name { font-size: 14px; } .hu-role { font-size: 10.5px; } .hu-state { margin-top: 3px; font-size: 11px; } .hu-cnt { margin-top: 3px; }
+    .hu-bars { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 8px; }
+    .hu-foot { margin-top: 6px; padding-top: 6px; } .hu-ft { width: 40px; height: 32px; }
+    .hud-sheet { max-height: 42vh; }
+    #status { bottom: calc(var(--hud-h, 0px) + 10px) !important; white-space: normal !important; max-width: 92vw; text-align: center; font-size: 11px !important; padding: 6px 12px !important; }
+    #toast-area { top: 48px !important; } .toast { font-size: 11px !important; max-width: 92vw; white-space: normal !important; }
+    #login-box { width: min(340px, 92vw) !important; }
+    #team-log-panel { width: 92vw !important; left: 4vw !important; }
+    #hzPanel, #search-bar, #annotate-toolbar, #dep-picker { right: 54px !important; left: 6px !important; width: auto !important; max-width: none !important; }
+    #snd-pop { right: 54px !important; }
+    #version-badge { display: none !important; }
+    .leaflet-bottom { bottom: var(--hud-h, 0px) !important; }
+    .leaflet-control-attribution { font-size: 9px !important; }
+  }
+
   #perf-box { position: fixed; top: 54px; left: 10px; z-index: 9000; width: 178px; padding: 8px 10px 9px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 10px;
     box-shadow: 0 6px 18px rgba(0,0,0,.35); color: var(--ui-text); font: 500 11px/1.3 var(--ui-font); pointer-events: auto; user-select: none; }
   #perf-box .pf-row { display: flex; align-items: baseline; gap: 5px; }
@@ -13524,7 +13614,7 @@ function fgDrawTile(c, co) {
   const n = rvLat(oy - M, W), s = rvLat(oy + 256 + M, W), w = rvLng(ox - M, W), e = rvLng(ox + 256 + M, W);
   const lines = FG.lines.filter(l => FG.on[l.type] && l.bb[0] <= n && l.bb[2] >= s && l.bb[1] <= e && l.bb[3] >= w);
   if (!lines.length) return;
-  const dpr = Math.min(2, devicePixelRatio || 1); c.width = c.height = 256 * dpr;
+  const dpr = Math.min(matchMedia('(pointer: coarse)').matches ? 1 : 2, devicePixelRatio || 1); c.width = c.height = 256 * dpr;
   const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const k = W / (40075016.686 * Math.cos((n + s) / 2 * D2R));    // px per metre
   const proj = l => l.pts.map(p => [rvX(p[1], W) - ox, rvY(p[0], W) - oy]);
@@ -13831,7 +13921,7 @@ function unitCard(m, now, moving) {
   if ((m._suppressedUntil ?? 0) > now) { const s = Math.ceil((m._suppressedUntil - now) / 1000); bars.push(bar('SUPPRESSED', Math.min(1, s / 30), `${s} s`, 'bad')); }
   const tab = m._sheet, logN = m._log?.length ?? 0;
   const ft = (k, ic, tip, n) => `<button class="hu-ft${tab === k ? ' on' : ''}" title="${tip}" onclick="_hudSheet('${k}')">${svg(ic)}${n ? `<sup>${n > 99 ? '99+' : n}</sup>` : ''}</button>`;
-  return `<button class="hud-x hu-x" title="Close (Esc)" onclick="closePanel()">✕</button>
+  return `<button class="hud-x hu-x" title="Close (Esc)" onclick="_hudClose()">✕</button>
     <div class="hu-top"><div class="hu-port">${portrait(m)}</div>
       <div class="hu-id"><div class="hu-name" title="${esc(name)}">${esc(name)}</div><div class="hu-role">${esc(sub)}</div>
         <div class="hu-state ${sc}">${st}</div><div class="hu-cnt">${FLAG[m._side] ?? ''}<span>×${m._count}</span></div></div></div>
@@ -13853,13 +13943,14 @@ renderPanel = function () {
     else tiles.push({ on, label, key: keyOf(on), dis: b.disabled, cls: b.className });
     b.remove();
   }
+  if (_TOUCH_UI) { const ti = tiles.findIndex(x => x.key === 'toggleManual'); if (ti >= 0) tiles.splice(ti, 1); }   // manual control needs a keyboard
   if (!moving && !VEHICLE_GUN[m._role] && manualCtl?.unit !== m) {
     const t = { on: "_pa('prone')", label: m._prone ? 'Stand up — move and fire freely' : 'Go prone — harder to see and hit, slower to move', key: 'prone', cls: m._prone ? 'on' : 'tac' };
     const hi = tiles.findIndex(x => x.key === 'hold-toggle'); tiles.splice(hi >= 0 ? hi + 1 : tiles.length, 0, t);
   }
   for (const s of [...frag.querySelectorAll('.psec')]) { const n = s.nextElementSibling; if (!n || n.classList.contains('psec')) s.remove(); }
   const notes = [...frag.children].filter(e => e.classList.contains('pb-note'));
-  const leadEl = notes.find(e => /^\s*Moving|selected|Right-click/i.test(e.textContent)) ?? null;   // the line that says what to do next
+  const leadEl = notes.find(e => /^\s*Moving|selected|Right-click|Tap the map/i.test(e.textContent)) ?? null;   // the line that says what to do next
   const lead = leadEl?.innerHTML ?? '';
   leadEl?.remove();
   const info = [...frag.children].length ? (() => { const d = document.createElement('div'); d.appendChild(frag); return d.innerHTML; })() : '<div class="pb-note">Nothing more to show.</div>';
@@ -13875,9 +13966,9 @@ renderPanel = function () {
   const sheet = !tab ? '' : tab === 'info' ? info : tab === 'dec' ? _buildDecTab(m) : tab === 'sts' ? _buildStatusTab(m) : _buildLogTab(m);
   panel.innerHTML = `
     <div class="hud-orders hud-card">
-      <div class="hud-h"><b></b>Orders<span class="hud-chips">${chips.map(c => `<span class="hud-chip">${c}</span>`).join('')}</span></div>
+      <div class="hud-h"><b></b>Orders<span class="hud-chips">${chips.map(c => `<span class="hud-chip">${c}</span>`).join('')}</span>${_TOUCH_UI ? `<button class="hud-multi${window._touchMulti ? ' on' : ''}" onclick="_touchMultiToggle()">${svg('multi')}<span>Add to selection</span></button>` : ''}</div>
       <div class="hud-grid">${tileHtml || '<div class="pb-note" style="padding:6px 2px">No orders available.</div>'}</div>
-      <div class="hud-tip" data-lead="${esc(lead || 'Right-click the map to move · Shift+right-click adds a waypoint')}">${lead || 'Right-click the map to move · Shift+right-click adds a waypoint'}</div>
+      <div class="hud-tip" data-lead="${esc(lead || (_TOUCH_UI ? 'Tap the map to move · long-press adds a waypoint' : 'Right-click the map to move · Shift+right-click adds a waypoint'))}">${lead || (_TOUCH_UI ? 'Tap the map to move · long-press adds a waypoint' : 'Right-click the map to move · Shift+right-click adds a waypoint')}</div>
     </div>
     <div class="hud-right">
       ${tab ? `<div class="hud-sheet hud-card"><div class="hud-h"><b></b>${SHEET_T[tab]}<button class="hud-x" onclick="_hudSheet('${tab}')">✕</button></div><div class="pc">${sheet}</div></div>` : ''}
@@ -13900,7 +13991,8 @@ function hudTip(t) {
   up._draggable = true;                                          // docked: never dragged around
   // the status line sits just above the orders / unit card (not above an open details sheet)
   const hudH = () => { const vis = up.style.display !== 'none' && up.offsetHeight;
-    const h = vis ? Math.max(up.querySelector('.hud-orders')?.offsetHeight ?? 0, up.querySelector('.hud-unit')?.offsetHeight ?? 0) : 0;
+    const h = !vis ? 0 : innerWidth <= 760 ? up.offsetHeight - (up.querySelector('.hud-sheet')?.offsetHeight ?? 0)
+      : Math.max(up.querySelector('.hud-orders')?.offsetHeight ?? 0, up.querySelector('.hud-unit')?.offsetHeight ?? 0);
     document.documentElement.style.setProperty('--hud-h', h + 'px'); };
   new ResizeObserver(hudH).observe(up);
   new MutationObserver(hudH).observe(up, { attributes: true, attributeFilter: ['style'], childList: true }); }
@@ -13910,7 +14002,7 @@ renderEnemyIntelPanel = function (m) {
   const vm = spotted ? GFX.model(m._role, m._side) : null, rl = spotted ? (ROLES[m._role]?.label ?? 'Unknown') : 'Unknown contact';
   const fort = spotted && typeof FORT_LABELS !== 'undefined' && m._fortLevel > 0 ? FORT_LABELS[m._fortLevel] : null;
   panel.innerHTML = `<div class="hud-right" style="width:300px"><div class="hud-unit hud-card hud-intel">
-    <button class="hud-x hu-x" title="Close (Esc)" onclick="closePanel()">✕</button>
+    <button class="hud-x hu-x" title="Close (Esc)" onclick="_hudClose()">✕</button>
     <div class="hu-top"><div class="hu-port">${portrait(m, spotted)}</div>
       <div class="hu-id"><div class="hu-name">${esc(vm?.name ?? rl)}</div><div class="hu-role">Enemy${spotted ? ` · ${esc(rl)}` : ''}</div>
         <div class="hu-state ${spotted ? 's-bad' : ''}">${spotted ? 'SPOTTED' : 'NOT IN SIGHT'}</div><div class="hu-cnt">${FLAG[m._side] ?? ''}<span>${spotted ? `~${m._count}` : '?'}</span></div></div></div>
@@ -14000,7 +14092,7 @@ setInterval(() => {
 }, 500);
 
 // ═══ performance window ═══
-const PERF = { on: localStorage.getItem('perf_on') !== '0', dt: [], last: 0, long: [], shown: 0 };
+const PERF = { on: localStorage.getItem('perf_on') ? localStorage.getItem('perf_on') === '1' : !_TOUCH_UI, dt: [], last: 0, long: [], shown: 0 };
 {
   const box = document.createElement('div'); box.id = 'perf-box';
   box.innerHTML = `<div class="pf-row"><b id="pf-fps">–</b><span>FPS</span><canvas id="pf-graph" width="96" height="22"></canvas></div>
@@ -14039,6 +14131,287 @@ const PERF = { on: localStorage.getItem('perf_on') !== '0', dt: [], last: 0, lon
     if (tb && los) { const b = document.createElement('button'); b.className = 'tb-btn'; b.id = 'perf-btn'; b.dataset.tip = 'Performance window'; b.innerHTML = svg('status'); b.onclick = () => perfToggle(); los.after(b); }
     show();
   }, 0);
+}
+
+// ═══ sound: synthesised in the browser (no audio files) — gunfire, cannon, explosions, hits on armour,
+// incoming shells. Placed in the stereo field by where it happens on screen, quieter and duller with
+// distance from the view centre, and (for far-off reports) delayed a little by the speed of sound. ═══
+const SND = { ctx: null, out: null, noise: null, vol: +(localStorage.getItem('snd_vol') ?? .7), muted: localStorage.getItem('snd_mute') === '1', voices: 0, last: {} };
+function sndInit() {
+  if (SND.ctx) { if (SND.ctx.state === 'suspended') SND.ctx.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  const c = SND.ctx = new AC();
+  const comp = c.createDynamicsCompressor(); comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 5; comp.attack.value = .003; comp.release.value = .25; comp.connect(c.destination);
+  SND.out = c.createGain(); SND.out.gain.value = SND.muted ? 0 : SND.vol; SND.out.connect(comp);
+  const n = c.sampleRate * 2, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; SND.noise = b;
+}
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, sndInit, { passive: true, capture: true });
+function sndWhere(ll) {
+  if (!ll) return { g: 1, pan: 0, d: 0 };
+  const P = Array.isArray(ll) ? L.latLng(ll[0], ll[1]) : ll, c = map.getCenter(), d = c.distanceTo(P), b = map.getBounds(), vr = b.getNorthWest().distanceTo(b.getSouthEast()) / 2;
+  const R0 = Math.max(140, vr * .5), g = 1 / (1 + Math.pow(d / R0, 1.7));
+  const p = map.latLngToContainerPoint(P), W = map.getSize().x || 1;
+  return { g, pan: Math.max(-1, Math.min(1, (p.x - W / 2) / (W / 2))) * .7, d };
+}
+function voice(ll, vol, build, key) {
+  const c = SND.ctx; if (!c || SND.muted || c.state !== 'running' || document.hidden) return;
+  const w = sndWhere(ll), g0 = vol * w.g; if (g0 < .012 || SND.voices > 26) return;
+  if (key) { const t = performance.now(), k = key + Math.round(w.pan * 4); if (t - (SND.last[k] ?? 0) < 28) return; SND.last[k] = t; }
+  const out = c.createGain(); out.gain.value = g0;
+  const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.max(700, 17000 * Math.exp(-w.d / 1400)); lp.Q.value = .5;
+  out.connect(lp);
+  let tail = lp; if (c.createStereoPanner) { const pn = c.createStereoPanner(); pn.pan.value = w.pan; lp.connect(pn); tail = pn; }
+  tail.connect(SND.out);
+  const t0 = c.currentTime + .01 + Math.min(.6, w.d / 343);
+  SND.voices++;
+  const dur = build(c, out, t0);
+  setTimeout(() => { SND.voices--; try { tail.disconnect(); } catch (e) {} }, (t0 - c.currentTime + dur + .25) * 1000);
+}
+const vary = (x, k = .12) => x * (1 + (Math.random() - .5) * 2 * k);
+function nz(c, out, t, o) {                                   // filtered noise burst
+  const src = c.createBufferSource(); src.buffer = SND.noise;
+  const f = c.createBiquadFilter(); f.type = o.type ?? 'lowpass'; f.frequency.setValueAtTime(o.f, t); if (o.f2) f.frequency.exponentialRampToValueAtTime(o.f2, t + o.d); f.Q.value = o.q ?? .7;
+  const g = c.createGain(), a = o.a ?? .0015; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(o.vol ?? 1, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + o.d);
+  src.connect(f); f.connect(g); g.connect(out); src.start(t, Math.random() * 1.6, o.d + .05);
+}
+function tone(c, out, t, o) {                                 // swept oscillator thump / ping
+  const osc = c.createOscillator(); osc.type = o.type ?? 'sine'; osc.frequency.setValueAtTime(o.f, t); if (o.f2) osc.frequency.exponentialRampToValueAtTime(o.f2, t + o.d);
+  const g = c.createGain(), a = o.a ?? .002; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(o.vol ?? 1, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + o.d);
+  osc.connect(g); g.connect(out); osc.start(t); osc.stop(t + o.d + .05);
+}
+const SHOT = {
+  rifle: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(2700), q: .9, d: .04, vol: .9 }); nz(c, o, t, { f: vary(1150), d: .15, vol: .55 }); tone(c, o, t, { f: vary(150), f2: 55, d: .09, vol: .45 }); return .2; },
+  mg: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(2300), q: .9, d: .04, vol: .85 }); nz(c, o, t, { f: vary(950), d: .17, vol: .6 }); tone(c, o, t, { f: vary(125), f2: 48, d: .1, vol: .5 }); return .22; },
+  ac: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(3200), q: .8, d: .03, vol: .55 }); nz(c, o, t, { f: vary(1500), f2: 260, d: .36, vol: 1 }); tone(c, o, t, { f: vary(95), f2: 38, d: .26, vol: .9 }); return .45; },
+  tankAP: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: 2600, q: .7, d: .05, vol: .7 }); nz(c, o, t, { f: 800, f2: 110, d: 1.5, a: .002, vol: 1 }); tone(c, o, t, { f: 62, f2: 26, d: .85, vol: 1 }); nz(c, o, t + .05, { f: 260, d: 2.4, a: .25, vol: .35 }); return 2.6; },
+  rpg: (c, o, t) => { nz(c, o, t, { f: 1600, f2: 400, d: .12, vol: .8 }); nz(c, o, t + .05, { type: 'bandpass', f: 900, f2: 300, q: 1.2, d: .7, a: .05, vol: .45 }); return .8; },
+};
+SHOT.tankHE = SHOT.tankAP;
+const SHOT_VOL = { rifle: .75, mg: .8, ac: .85, tankAP: 1, tankHE: 1, rpg: .7 };
+SND.shot = (kind, ll) => voice(ll, SHOT_VOL[kind] ?? .5, (c, o, t) => (SHOT[kind] ?? SHOT.rifle)(c, o, t), 'shot' + kind);
+SND.boom = (ll, s) => voice(ll, .55 + s * .5, (c, o, t) => {      // s: 0 (grenade-size) … 1 (heavy shell)
+  const D = .5 + s * 2.2;
+  nz(c, o, t, { f: 2400 - s * 1300, f2: 80, d: D, a: .004, vol: 1 });
+  tone(c, o, t, { f: 72 - s * 34, f2: 22, d: .4 + s * 1.2, vol: .9 });
+  nz(c, o, t, { type: 'bandpass', f: 3000, q: .7, d: .06, vol: .6 });
+  for (let i = 0; i < 3 + s * 6; i++) nz(c, o, t + .08 + Math.random() * (.3 + s * .7), { type: 'bandpass', f: vary(1800, .5), q: 2, d: .03 + Math.random() * .05, vol: .25 });
+  return D + .3;
+}, 'boom');
+SND.hit = ll => voice(ll, .45, (c, o, t) => {                    // round striking armour: clang + ring
+  tone(c, o, t, { type: 'triangle', f: vary(1700, .2), f2: 1350, d: .16, vol: .5 }); tone(c, o, t, { f: vary(2900, .2), d: .32, vol: .25 });
+  nz(c, o, t, { type: 'highpass', f: 2500, d: .05, vol: .5 }); tone(c, o, t, { f: 110, f2: 60, d: .12, vol: .5 }); return .4;
+}, 'hit');
+SND.tick = ll => voice(ll, .18, (c, o, t) => { nz(c, o, t, { f: vary(700, .3), d: .05, vol: .5 }); return .08; }, 'tick');   // bullet into dirt
+SND.whistle = (ll, ms) => voice(ll, .3, (c, o, t) => {             // incoming shell
+  const d = ms / 1000; tone(c, o, t, { f: 1350, f2: 420, d, a: d * .4, vol: .35 }); nz(c, o, t, { type: 'bandpass', f: 3200, f2: 1500, q: 3, d, a: d * .5, vol: .08 }); return d;
+}, 'whistle');
+SND.click = () => voice(null, .12, (c, o, t) => { tone(c, o, t, { f: 1250, f2: 900, d: .035, vol: .6 }); return .06; }, 'click');
+// explosions everywhere in the game make their sound (shells, mortars, FPV hits, cannon HE)
+{ const base = showExplosion;
+  showExplosion = function (ll, sizePx) {
+    base.apply(this, arguments);
+    const s = sizePx ?? 60;
+    if (s <= 16) SND.hit(ll); else SND.boom(ll, s <= 30 ? .15 : s <= 45 ? .35 : s <= 65 ? .6 : 1);
+  }; }
+// incoming artillery / mortar rounds whistle down for the last ~1.7 s
+{ const base = launchShell;
+  launchShell = function (unit, pending) {
+    base.apply(this, arguments);
+    const ms = pending?.flightMs ?? 0, ll = pending?.targetLatlng; if (!ll) return;
+    const w = Math.min(1700, ms); setTimeout(() => SND.whistle(ll, w), Math.max(0, ms - w));
+  }; }
+// sound button on the tool rail: click opens volume + mute
+function updateSndBtn() { const b = document.getElementById('snd-btn'); if (!b) return; b.innerHTML = svg(SND.muted ? 'mute' : 'speaker'); b.classList.toggle('on', !SND.muted); }
+function sndSet(v, muted) {
+  SND.vol = v; SND.muted = muted; localStorage.setItem('snd_vol', v); localStorage.setItem('snd_mute', muted ? '1' : '0');
+  if (SND.out) SND.out.gain.setTargetAtTime(muted ? 0 : v, SND.ctx.currentTime, .05);
+  updateSndBtn();
+}
+IC.speaker = '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 010 6M18 6.5a7.5 7.5 0 010 11"/>';
+IC.mute = '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5"/>';
+IC.multi = '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M17 3v6M14 6h6"/>';
+IC.menu = '<path d="M4 6h16M4 12h16M4 18h16"/>';
+setTimeout(() => {
+  const tb = document.getElementById('toolbar'), los = document.getElementById('los-btn'); if (!tb || !los) return;
+  const b = document.createElement('button'); b.className = 'tb-btn'; b.id = 'snd-btn'; b.dataset.tip = 'Sound'; los.after(b); updateSndBtn();
+  const pop = document.createElement('div'); pop.id = 'snd-pop';
+  pop.innerHTML = `<div class="sp-h">Sound</div><label class="sp-row"><input type="checkbox" id="snd-on"${SND.muted ? '' : ' checked'}> On</label>
+    <input type="range" id="snd-vol" min="0" max="100" value="${Math.round(SND.vol * 100)}"><div class="sp-v" id="snd-vv">${Math.round(SND.vol * 100)}%</div>`;
+  document.body.appendChild(pop);
+  const place = () => { const r = b.getBoundingClientRect(); pop.style.top = Math.max(8, r.top - 6) + 'px'; pop.style.right = (innerWidth - r.left + 10) + 'px'; };
+  b.onclick = e => { e.stopPropagation(); sndInit(); place(); pop.classList.toggle('show'); };
+  addEventListener('pointerdown', e => { if (!pop.contains(e.target) && e.target !== b && !b.contains(e.target)) pop.classList.remove('show'); });
+  pop.querySelector('#snd-on').onchange = e => sndSet(SND.vol, !e.target.checked);
+  pop.querySelector('#snd-vol').oninput = e => { const v = e.target.value / 100; pop.querySelector('#snd-vv').textContent = Math.round(v * 100) + '%'; sndSet(v, SND.muted && v === 0); if (v > 0 && SND.muted) { pop.querySelector('#snd-on').checked = true; sndSet(v, false); } };
+}, 0);
+document.getElementById('unit-panel').addEventListener('click', e => { if (e.target.closest('.ord:not([disabled]), .hu-ft, .hud-x')) SND.click(); });
+GFX.snd = SND;
+
+// ═══ ballistics: every visible round flies at its real muzzle velocity as a streak (tracers glow: red-orange
+// for Ukrainian, green for Russian small arms, orange-white for cannon), and its effect — damage, dust, sparks,
+// explosion, sound — happens when it gets there, not when it is fired ═══
+const WPN = { rifle: { v: 880, w: 1.1 }, mg: { v: 825, w: 1.3 }, ac: { v: 1000, w: 1.9 }, tankAP: { v: 1650, w: 2.4 }, tankHE: { v: 850, w: 2.4 }, rpg: { v: 145, w: 2 } };
+const TRC = { blue: ['255,90,55', '255,205,170'], red: ['110,255,100', '215,255,205'], cannon: ['255,165,60', '255,240,205'] };
+const TR = { list: [], raf: 0, W: 0, H: 0, zoom: false, trail: 0 };
+TR.cv = document.createElement('canvas'); TR.cv.id = 'tr-canvas'; map.getContainer().appendChild(TR.cv);
+const trResize = () => { const mc = map.getContainer(); TR.W = mc.clientWidth; TR.H = mc.clientHeight; TR.cv.width = TR.W; TR.cv.height = TR.H; TR.cv.style.width = TR.W + 'px'; TR.cv.style.height = TR.H + 'px'; };
+trResize(); map.on('resize', trResize); addEventListener('resize', trResize);
+map.on('zoomstart', () => { TR.zoom = true; }); map.on('zoomend', () => { TR.zoom = false; });
+function trFrame(now) {
+  TR.raf = 0;
+  const g = TR.cv.getContext('2d'); g.clearRect(0, 0, TR.W, TR.H); g.lineCap = 'round';
+  const k = 256 * 2 ** map.getZoom() / (40075016.686 * Math.cos(map.getCenter().lat * D2R));
+  for (let i = TR.list.length - 1; i >= 0; i--) {
+    const t = TR.list[i], u = (now - t.t0) / t.T;
+    if (u >= 1) { TR.list.splice(i, 1); continue; }
+    if (u < 0 || TR.zoom) continue;
+    const A = map.latLngToContainerPoint(t.a), B = map.latLngToContainerPoint(t.b);
+    if (Math.max(A.x, B.x) < -50 || Math.min(A.x, B.x) > TR.W + 50 || Math.max(A.y, B.y) < -50 || Math.min(A.y, B.y) > TR.H + 50) continue;
+    const dx = B.x - A.x, dy = B.y - A.y, L0 = Math.hypot(dx, dy) || 1, hx = A.x + dx * u, hy = A.y + dy * u;
+    const tail = Math.min(L0 * u, Math.max(7, Math.min(150, t.v * .028 * k))), tx = hx - dx / L0 * tail, ty = hy - dy / L0 * tail;
+    if (t.rpg) {
+      g.fillStyle = 'rgba(255,220,150,.95)'; g.beginPath(); g.arc(hx, hy, 2, 0, 7); g.fill();
+      if (now - TR.trail > 35 && GFX.FX) { TR.trail = now; const ll = map.containerPointToLatLng([hx, hy]); GFX.FX.emit({ t: 'smoke', lat: ll.lat, lng: ll.lng, vx: 0, vy: 0, r0: .25, r1: 1.1, a0: .45, life: 1.3, wind: 1, rot: true, minPx: 2 }); }
+      continue;
+    }
+    if (t.col) {
+      g.strokeStyle = `rgba(${t.col[0]},.32)`; g.lineWidth = t.w * 3.2; g.beginPath(); g.moveTo(tx, ty); g.lineTo(hx, hy); g.stroke();
+      g.strokeStyle = `rgba(${t.col[1]},.95)`; g.lineWidth = t.w; g.beginPath(); g.moveTo(tx, ty); g.lineTo(hx, hy); g.stroke();
+    } else { g.strokeStyle = 'rgba(255,244,215,.24)'; g.lineWidth = 1; g.beginPath(); g.moveTo(tx, ty); g.lineTo(hx, hy); g.stroke(); }
+  }
+  if (TR.list.length) TR.raf = requestAnimationFrame(trFrame);
+}
+const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const shown = u => u && (u._side === userSide || _adminAuthed || u.getElement()?.style.display !== 'none');
+const nearView = ll => map.getBounds().pad(.6).contains(ll);
+function figPoints(m) {                                       // where each drawn soldier stands (or the vehicle)
+  const p = visLL(m), base = [p.lat, p.lng];
+  if (VEHICLE_GUN[m._role]) return [base];
+  const h = m._cssH ?? m._heading ?? m._idleHdg ?? 0, s = Math.max(FIG_SP, 9 / _pxPerMetre());
+  return figOffsets(m).map(o => { const [dn, de] = figWorld(o, h, s); return llAdd(base, dn, de); });
+}
+function impactFx(o) {
+  const ll = L.latLng(o.to[0], o.to[1]);
+  if (o.impact === 'none' || !nearView(ll)) return;
+  const FX = GFX.FX, z = map.getZoom();
+  if (o.impact === 'dirt') {
+    if (z >= 15 && FX) {
+      FX.emit({ t: 'dust', lat: ll.lat, lng: ll.lng, vx: (Math.random() - .5) * 1.2, vy: (Math.random() - .5) * 1.2, r0: .12, r1: o.kind === 'ac' || o.kind.startsWith('tank') ? 1.6 : .65, a0: .5, life: .8, wind: .6, rot: true, minPx: 2 });
+      if (Math.random() < .15) FX.emit({ t: 'spark', lat: ll.lat, lng: ll.lng, vx: (Math.random() - .5) * 16, vy: (Math.random() - .5) * 16, drag: 4, r0: .07, r1: .03, a0: 1, life: .16, add: true, minPx: 1.5 });
+    }
+    if (o.kind === 'tankAP') { rvAddImpact?.(ll, 'ap'); SND.boom(ll, .05); } else if (Math.random() < .3) SND.tick(ll);
+  } else if (o.impact === 'armor') {
+    if (z >= 15 && FX) {
+      for (let i = 0; i < 4; i++) { const a = Math.random() * 6.28, s = 8 + Math.random() * 12; FX.emit({ t: 'spark', lat: ll.lat, lng: ll.lng, vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 5, r0: .1, r1: .04, a0: 1, life: .25, add: true, minPx: 1.5 }); }
+      FX.emit({ t: 'flash', lat: ll.lat, lng: ll.lng, vx: 0, vy: 0, r0: .15, r1: .5, a0: .8, life: .06, add: true, minPx: 3 });
+    }
+    if (Math.random() < .5) SND.hit(ll);
+  } else if (o.impact === 'he') { showExplosion(ll, 22); rvAddImpact?.(ll, 'fpv'); }
+  else if (o.impact === 'rpg') { showExplosion(ll, 30); rvAddImpact?.(ll, 'fpv'); }
+  else if (o.impact === 'heBig') { showExplosion(ll, 38); showCrater(ll, 'mortar', 'tank'); }
+  else if (o.impact === 'armorAP') showExplosion(ll, 14);
+}
+// one round. o: { from, to, kind, side, shooter, delay, tracer, impact, vis, onImpact } → ms until it lands
+function fireRound(o) {
+  const W = WPN[o.kind] ?? WPN.rifle, T = Math.max(30, segMeters(o.from, o.to) / W.v * 1000), delay = o.delay ?? 0;
+  const go = () => {
+    if (o.vis !== false && nearView(L.latLng(o.from[0], o.from[1]))) {
+      if (o.mainGun && o.shooter) GFX.muzzle?.(o.shooter, o.kind === 'tankHE');
+      else if (GFX.FX && map.getZoom() >= 15) { GFX.FX.emit({ t: 'flash', lat: o.from[0], lng: o.from[1], vx: 0, vy: 0, r0: o.kind === 'mg' ? .16 : .12, r1: o.kind === 'rpg' ? 1 : .38, a0: .95, life: .05, add: true, minPx: 3 });
+        if (o.kind === 'rpg') for (let i = 0; i < 6; i++) GFX.FX.emit({ t: 'smoke', lat: o.from[0], lng: o.from[1], vx: (Math.random() - .5) * 6, vy: (Math.random() - .5) * 6, drag: 2, r0: .3, r1: 1.8, a0: .5, life: 1.6, wind: 1, rot: true, minPx: 3 }); }
+      const col = o.tracer ? (o.kind === 'ac' || o.kind.startsWith('tank') ? TRC.cannon : TRC[o.side] ?? TRC.blue) : null;
+      TR.list.push({ a: o.from, b: o.to, t0: performance.now(), T, v: W.v, w: W.w, col, rpg: o.kind === 'rpg' });
+      if (!TR.raf) TR.raf = requestAnimationFrame(trFrame);
+    }
+    if (o.sound !== false) SND.shot(o.kind, o.from);
+  };
+  delay ? setTimeout(go, delay) : go();
+  setTimeout(() => { try { impactFx(o); } catch (e) {} o.onImpact?.(); }, delay + T);
+  return delay + T;
+}
+// a burst of fire from one unit at another: every soldier fires a few aimed rounds (machine gunners a burst with
+// tracers, RPG gunners a rocket at armour); vehicles fire their main gun and the coaxial MG. → ms until the last lands
+function volley(sh, tg, o = {}) {
+  if (!allMarkers.includes(sh) || !allMarkers.includes(tg)) return 0;
+  const vis = shown(sh), tVeh = !!VEHICLE_ARMOR[tg._role], tPts = figPoints(tg), dist = segMeters(markerPos(sh), markerPos(tg));
+  const aim = (sd0) => { const p = tPts[(Math.random() * tPts.length) | 0], sd = (sd0 ?? (tVeh ? .7 : 1)) + dist * (o.ambient ? .012 : .006); return llAdd(p, gauss() * sd, gauss() * sd); };
+  let last = 0;
+  const go = r => { last = Math.max(last, fireRound({ side: sh._side, shooter: sh, ...r, vis: vis && r.vis !== false })); };
+  if (VEHICLE_GUN[sh._role]) {
+    const ap = (sh._ammoType ?? 'AP') === 'AP', mz = GFX.muzzleLL?.(sh) ?? figPoints(sh)[0];
+    if (!o.coaxOnly) {
+      sh._turretHdg = bearingDeg(markerPos(sh), markerPos(tg)); applyUnitOrientation(sh);
+      if (sh._role === 'tank') go({ from: mz, to: aim(tVeh ? .4 : .8), kind: ap ? 'tankAP' : 'tankHE', tracer: true, mainGun: true, impact: tVeh ? (ap ? 'armorAP' : 'heBig') : (ap ? 'dirt' : 'heBig') });
+      else { const n = Math.min(6, VEHICLE_GUN[sh._role].burstRounds ?? 3); for (let i = 0; i < n; i++) go({ from: mz, to: aim(), kind: 'ac', tracer: true, mainGun: true, delay: i * 140, impact: tVeh ? (ap ? 'armor' : 'he') : (ap ? 'dirt' : 'he') }); }
+    }
+    if (!tVeh || o.coaxOnly) { const n = o.ambient ? 4 + (Math.random() * 4 | 0) : 7 + (Math.random() * 5 | 0), st = o.coaxOnly ? 0 : 450; for (let i = 0; i < n; i++) go({ from: mz, to: aim(), kind: 'mg', tracer: i % 4 === 0, delay: st + i * 85, impact: tVeh ? 'armor' : 'dirt' }); }
+    return last;
+  }
+  if (!movingMarkers.has(sh) && manualCtl?.unit !== sh) { sh._heading = bearingDeg(markerPos(sh), markerPos(tg)); applyUnitOrientation(sh); }
+  const pts = figPoints(sh), kits = sh._role === 'infantry' && sh._soldiers?.length ? _unitKits(sh) : [];
+  const idx = pts.map((_, i) => i).sort(() => Math.random() - .5), n = Math.min(pts.length, o.ambient ? 1 + (Math.random() * 2 | 0) : 8);
+  for (let j = 0; j < n; j++) {
+    const i = idx[j], kit = kits[i] ?? 'rifle', from = pts[i], st = Math.random() * (o.ambient ? 300 : 900);
+    if (kit === 'mg') { const nb = o.ambient ? 4 : 7 + (Math.random() * 4 | 0); for (let q = 0; q < nb; q++) go({ from, to: aim(), kind: 'mg', tracer: q % 4 === 1, delay: st + q * 95, impact: tVeh ? 'armor' : 'dirt' }); }
+    else if (kit === 'rpg' && tVeh && !o.ambient && Math.random() < .6) go({ from, to: aim(.5), kind: 'rpg', delay: st, impact: 'rpg' });
+    else { const nr = 1 + (Math.random() * (o.ambient ? 2 : 3) | 0); for (let q = 0; q < nr; q++) go({ from, to: aim(), kind: 'rifle', delay: st + q * (150 + Math.random() * 220), impact: tVeh ? 'armor' : 'dirt' }); }
+  }
+  return last;
+}
+// a unit firing at a point (manual rifle fire, area suppression)
+function volleyAt(sh, ll, o = {}) {
+  if (!allMarkers.includes(sh)) return 0;
+  const to = [ll.lat ?? ll[0], ll.lng ?? ll[1]], dist = segMeters(markerPos(sh), to), pts = figPoints(sh), vis = shown(sh);
+  const kits = sh._role === 'infantry' && sh._soldiers?.length ? _unitKits(sh) : [], n = Math.min(pts.length, o.shooters ?? 4);
+  let last = 0;
+  for (let j = 0; j < n; j++) {
+    const kit = kits[j] ?? 'rifle', sd = (o.spread ?? 1) + dist * .008, rounds = kit === 'mg' ? (o.mgRounds ?? 5) : (o.rounds ?? 1);
+    for (let q = 0; q < rounds; q++) last = Math.max(last, fireRound({ from: pts[j], to: llAdd(to, gauss() * sd, gauss() * sd), kind: kit === 'mg' ? 'mg' : 'rifle', side: sh._side, shooter: sh, tracer: kit === 'mg' && q % 4 === 1, delay: (o.stagger ?? 60) * j + q * 95, impact: 'dirt', vis }));
+  }
+  return last;
+}
+window.fireExchange = (a, d, resp) => { let t = volley(a, d); if (resp) t = Math.max(t, volley(d, a)); return t; };
+window.BAL = { volley, volleyAt, fireRound, impact: impactFx };
+// between the exchanges that decide a firefight, both sides keep firing (no extra damage — just what it looks and sounds like)
+setInterval(() => {
+  if (document.hidden) return;
+  const now = Date.now();
+  for (const [a, f] of activeFights) {
+    const d = f?.defender; if (!d || !allMarkers.includes(a) || !allMarkers.includes(d)) continue;
+    if (!nearView(a.getLatLng()) && !nearView(d.getLatLng())) continue;
+    if (Math.random() < .35) volley(a, d, VEHICLE_GUN[a._role] ? { coaxOnly: true, ambient: true } : { ambient: true });
+    if (now >= (f.respondAt ?? 0) && Math.random() < .3) volley(d, a, VEHICLE_GUN[d._role] ? { coaxOnly: true, ambient: true } : { ambient: true });
+  }
+}, 500);
+
+// ═══ phones & tablets: tap to move, long-press for waypoints, tap-to-add selection, compact layout, lighter rendering ═══
+if (_TOUCH_UI) {
+  map.getContainer().classList.add('gfx-touch');
+  LOS.S = 1 / 4;
+  window._touchMulti = false;
+  // tap on the ground with units selected = move there (the click handler asks this first)
+  window._touchTap = e => {
+    if (drawMode || combatMode || !selectedMarkers.size) return false;
+    if (Date.now() - _markerClickAt < 350) return true;
+    issueMoveOrder(e.latlng, false); _selStatus(); return true;
+  };
+  // long-press = waypoint
+  map.on('contextmenu', e => { if (!selectedMarkers.size || drawMode || combatMode) return; issueMoveOrder(e.latlng, true); _selStatus(); navigator.vibrate?.(15); });
+  window._touchMultiToggle = () => { window._touchMulti = !window._touchMulti; if (activePanel) renderPanel(); };
+  if (!localStorage.getItem('touch_hint_v1')) {
+    const iv = setInterval(() => { if (!userSide) return; clearInterval(iv); localStorage.setItem('touch_hint_v1', '1');
+      showToast('Tap a unit to select it · tap the map to move · long-press adds a waypoint · double-tap a unit for its whole squad', '#69f0ae', 12000); }, 1500);
+  }
+}
+window._hudClose = () => { closePanel(); selClear(); setStatus(''); };
+// tool rail folds away on small screens
+{
+  const tb = document.getElementById('toolbar');
+  if (tb) {
+    const t = document.createElement('button'); t.className = 'tb-btn'; t.id = 'rail-toggle'; t.dataset.tip = 'Tools'; t.innerHTML = svg('menu');
+    t.onclick = () => tb.classList.toggle('collapsed'); tb.insertBefore(t, tb.firstChild);
+    if (innerWidth <= 760) tb.classList.add('collapsed');
+  }
 }
 })();
 
