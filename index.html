@@ -2705,7 +2705,7 @@ function showExplosion(latlng, sizePx) {
 
 // Persistent fading crater / smoke on the map after impact
 const _craterMarkers = []; // { marker, removeAt }
-function showCrater(latlng, type) {
+function showCrater(latlng, type, rvType) {
   // type: 'shell' | 'mortar' | 'fpv'
   const szMap = { shell: 28, mortar: 22, fpv: 20 };
   const durMap = { shell: 10000, mortar: 8000, fpv: 6000 };
@@ -2724,7 +2724,7 @@ function showCrater(latlng, type) {
   const cm = L.marker(latlng, { icon, interactive: false, zIndexOffset: -100 }).addTo(map);
   const sm = L.marker(latlng, { icon: smoke, interactive: false, zIndexOffset: -100 }).addTo(map);
   _craterMarkers.push({ markers: [cm, sm], removeAt: Date.now() + dur });
-  if (typeof rvAddImpact === 'function') rvAddImpact(L.latLng(latlng), type); // lasting crater + stripped canopy in the realistic view
+  if (typeof rvAddImpact === 'function') rvAddImpact(L.latLng(latlng), rvType ?? type); // lasting crater + stripped canopy in the realistic view
   setTimeout(() => { map.removeLayer(cm); map.removeLayer(sm); }, dur);
 }
 
@@ -2906,6 +2906,22 @@ function unitMaxRangeKm(m) {
 const MAVIC_RADIO_HORIZON_M  = Math.round(4.12 * Math.sqrt(MAVIC_ALTITUDE) * 1000); // ~58km at 200m AGL
 const MAVIC_CTRL_HORIZON_M   = 7000;  // practical DJI controller limit
 
+// Range rings are viewport-clipped polygons. A dashed L.circle 6–25 km across is dashed along its whole
+// circumference on every repaint (hundreds of thousands of pixels at street zoom), which froze the page for
+// about a second whenever an artillery or drone unit was selected or deselected.
+const RangeRing = L.Polygon.extend({
+  initialize(ll, opts) { this._ctr = L.latLng(ll); this._rad = opts.radius; L.Polygon.prototype.initialize.call(this, this._ringPts(), opts); },
+  _ringPts() {
+    const n = Math.max(72, Math.min(1440, Math.ceil(2 * Math.PI * this._rad / 20))), c = this._ctr, ky = this._rad / 111320, kx = ky / Math.cos(c.lat * Math.PI / 180), pts = new Array(n);
+    for (let i = 0; i < n; i++) { const a = 2 * Math.PI * i / n; pts[i] = [c.lat + ky * Math.cos(a), c.lng + kx * Math.sin(a)]; }
+    return pts;
+  },
+  setLatLng(ll) { const q = L.latLng(ll); if (this._ctr.equals(q)) return this; this._ctr = q; return this.setLatLngs(this._ringPts()); },
+  setRadius(r) { if (r === this._rad) return this; this._rad = r; return this.setLatLngs(this._ringPts()); },
+  getRadius() { return this._rad; },
+  getLatLng() { return this._ctr; },
+});
+const rangeRing = (ll, opts) => new RangeRing(ll, opts);
 function showPanelRange(m) {
   clearPanelRange();
   const rangeKm = unitDisplayRangeKm(m);
@@ -2914,14 +2930,14 @@ function showPanelRange(m) {
   const color = roleColors[m._role] ?? '#fff';
   // Inner effective-range circle — solid, clearly visible
   if (rangeKm) {
-    panelRangeCircle = L.circle(m.getLatLng(), {
+    panelRangeCircle = rangeRing(m.getLatLng(), {
       radius: rangeKm * 1000, color, fill: true, fillColor: color,
       fillOpacity: 0.12, weight: 2.5, opacity: 0.9, dashArray: '8 5'
     }).addTo(map);
   }
   // Outer max-range ring — thinner, dashed, still clearly visible
   if (maxKm && maxKm * 1000 > (rangeKm ?? 0) * 1000 + 50) {
-    panelRangeCircleMax = L.circle(m.getLatLng(), {
+    panelRangeCircleMax = rangeRing(m.getLatLng(), {
       radius: maxKm * 1000, color, fill: false,
       weight: 2, opacity: 0.55, dashArray: '5 10'
     }).addTo(map);
@@ -2949,14 +2965,14 @@ function showPanelRange(m) {
     const _sigCol = m._role === 'fpv' ? '#ff5252' : '#00e5ff';
     const _sigOp  = m._role === 'fpv' ? 0.55 : 0.50;
     const _sigCtr = m._antennaPos ?? m.getLatLng();
-    panelHorizonCircle = L.circle(_sigCtr, {
+    panelHorizonCircle = rangeRing(_sigCtr, {
       radius: _sigR, color: _sigCol, fill: true,
       fillColor: _sigCol, fillOpacity: 0.06, weight: 1.5, opacity: _sigOp, dashArray: '3 9'
     }).addTo(map);
     // Show relay antenna coverage from other friendly antennas
     for (const _ant of droneAntennas) {
       if (_ant.side !== m._side || _ant.unit === m) continue;
-      const _ar = L.circle(_ant.latlng, {
+      const _ar = rangeRing(_ant.latlng, {
         radius: sigHorizon(_ant.heightM) + sigHorizon(m._role === 'mavic' ? 200 : 30),
         color: _sigCol, fill: false, weight: 1, opacity: 0.35, dashArray: '5 8'
       }).addTo(map);
@@ -2965,7 +2981,7 @@ function showPanelRange(m) {
     // Show standalone (abandoned) friendly antenna coverage
     for (const _sa of standaloneAntennas) {
       if (_sa.side !== m._side) continue;
-      const _sar = L.circle(_sa.latlng, {
+      const _sar = rangeRing(_sa.latlng, {
         radius: sigHorizon(_sa.heightM) + sigHorizon(m._role === 'mavic' ? 200 : 30),
         color: '#ffd54f', fill: false, weight: 1, opacity: 0.40, dashArray: '4 7'
       }).addTo(map);
@@ -5175,7 +5191,11 @@ function spreadColocatedMarkers() {
       groups.get(key).push(m);
     });
     groups.forEach(function(grp) {
+      // units on the move just pass through; teams of one squad stand together on purpose (a soldier picked out
+      // of a squad used to push his squad and himself apart here)
+      grp = grp.filter(function(m) { return !movingMarkers.has(m); });
       if (grp.length < 2) return;
+      if (new Set(grp.map(function(m) { return m._role === 'infantry' ? (m._squadOf || m._uid) : m._uid; })).size < 2) return;
       // Sort by uid for deterministic ordering across clients
       grp.sort(function(a,b) { return (a._uid||'').localeCompare(b._uid||''); });
       const cLat = grp.reduce(function(s,m){ return s + markerPos(m)[0]; }, 0) / grp.length;
@@ -5839,7 +5859,8 @@ setInterval(() => {
       const impactLatlng = L.latLng(s.dstLat, s.dstLng);
       if (s._isVehicle) {
         showExplosion(impactLatlng, s._isHE ? 38 : 14);
-        if (s._isHE) showCrater(impactLatlng, 'mortar');
+        if (s._isHE) showCrater(impactLatlng, 'mortar', 'tank');
+        else if (typeof rvAddImpact === 'function') rvAddImpact(impactLatlng, 'ap');   // an AP shot now and then brings a tree down
       } else {
         const isMortar = s.unit._role === 'mortar';
         showExplosion(impactLatlng, isMortar ? 55 : 90);
@@ -7565,7 +7586,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-GFX5';
+const VERSION = '2026-11-28-UI6';
   const GLOBAL_RESET_TS = 1787415591303; // force all sessions to reset on this push
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -10022,39 +10043,82 @@ function rvTextures() {
   const stripe = rvCanvas(8, 8), sg = stripe.getContext('2d');
   sg.fillStyle = 'rgba(40,30,14,.20)'; sg.fillRect(0, 0, 8, 2.2);
   sg.fillStyle = 'rgba(255,245,200,.06)'; sg.fillRect(0, 4, 8, 1.5);
-  // tree crown sprites
-  const crown = (hi, mid, rim, v) => {
-    const S = 64, r = 32, c = rvCanvas(S, S), g = c.getContext('2d');
-    const gr = g.createRadialGradient(r * .68, r * .6, r * .08, r, r, r);
-    gr.addColorStop(0, hi); gr.addColorStop(.55, mid); gr.addColorStop(1, rim);
-    g.fillStyle = gr; g.beginPath();
-    for (let k = 0; k <= 18; k++) {
-      const a = k / 18 * Math.PI * 2, rr = r * (.84 + .1 * Math.sin(a * 3 + v * 2.1) + .06 * Math.sin(a * 5 + v));
-      const x = r + Math.cos(a) * rr, y = r + Math.sin(a) * rr; k ? g.lineTo(x, y) : g.moveTo(x, y);
+  // tree crown sprites: a lobed silhouette filled with leaf clumps, each lit from the north-west; the
+  // crown darkens toward its south-east side and rim (self-shadow). Deciduous, pale willow/poplar, pine.
+  const crown = (pal, v, kind) => {
+    const S = 128, r = 64, c = rvCanvas(S, S), g = c.getContext('2d');
+    let sd = 7919 + v * 104729; const rr = () => { sd ^= sd << 13; sd ^= sd >>> 17; sd ^= sd << 5; return (sd >>> 0) / 4294967296; };
+    const lobes = [];
+    if (kind === 'pine') {
+      for (let k = 0; k < 11; k++) { const a = k / 11 * 6.283 + rr() * .3, d = r * (.42 + rr() * .2); lobes.push([r + Math.cos(a) * d, r + Math.sin(a) * d, r * (.28 + rr() * .12)]); }
+      lobes.push([r, r, r * .5]);
+    } else {
+      const n = 6 + (rr() * 4 | 0);
+      for (let k = 0; k < n; k++) { const a = k / n * 6.283 + rr() * .5, d = r * (.32 + rr() * .2); lobes.push([r + Math.cos(a) * d, r + Math.sin(a) * d, r * (.34 + rr() * .16)]); }
+      lobes.push([r + (rr() - .5) * 6, r + (rr() - .5) * 6, r * .55]);
     }
-    g.fill();
-    for (let k = 0; k < 8; k++) {
-      const a = k * 2.3 + v, d = r * .5 * (.3 + ((k * 37 + v * 11) % 10) / 10);
-      const cx = r + Math.cos(a) * d - r * .1, cy = r + Math.sin(a) * d - r * .12, cr = r * .3;
-      const g2 = g.createRadialGradient(cx - cr * .35, cy - cr * .35, 1, cx, cy, cr);
-      g2.addColorStop(0, 'rgba(235,245,190,.26)'); g2.addColorStop(1, 'rgba(235,245,190,0)');
-      g.fillStyle = g2; g.beginPath(); g.arc(cx, cy, cr, 0, 7); g.fill();
+    const sil = () => { g.beginPath(); for (const [x, y, rad] of lobes) { g.moveTo(x + rad, y); g.arc(x, y, rad, 0, 6.283); } };
+    const inside = (x, y) => lobes.some(([lx, ly, lr]) => (x - lx) ** 2 + (y - ly) ** 2 < lr * lr * .92);
+    sil(); g.fillStyle = pal[2]; g.fill();
+    g.save(); sil(); g.clip();
+    // leaf clumps, back to front: the far (south-east) side first, the lit crest last
+    const clumps = [];
+    for (let k = 0; k < (kind === 'pine' ? 150 : 110); k++) {
+      const x = 6 + rr() * (S - 12), y = 6 + rr() * (S - 12); if (!inside(x, y)) continue;
+      const d = Math.hypot(x - r, y - r) / r, lit = Math.max(0, Math.min(1, .62 - ((x - r) + (y - r)) / (r * 2.6) - d * .34 + (rr() - .5) * .22));
+      clumps.push([x, y, (kind === 'pine' ? 5 : 7) + rr() * (kind === 'pine' ? 6 : 9), lit]);
     }
+    clumps.sort((a, b) => a[3] - b[3]);
+    const mix = (a, b, t) => { const A = hexRgb3(a), B = hexRgb3(b); return `rgb(${A[0] + (B[0] - A[0]) * t | 0},${A[1] + (B[1] - A[1]) * t | 0},${A[2] + (B[2] - A[2]) * t | 0})`; };
+    for (const [x, y, cr, lit] of clumps) {
+      g.fillStyle = 'rgba(8,14,4,.38)'; g.beginPath(); g.arc(x + cr * .3, y + cr * .36, cr, 0, 6.283); g.fill();      // shade under the clump
+      const gr = g.createRadialGradient(x - cr * .4, y - cr * .45, cr * .1, x, y, cr);
+      gr.addColorStop(0, mix(pal[1], pal[0], Math.min(1, lit * 1.25))); gr.addColorStop(.7, mix(pal[2], pal[1], lit)); gr.addColorStop(1, pal[2]);
+      g.fillStyle = gr; g.beginPath();
+      if (kind === 'pine') { for (let q = 0; q <= 10; q++) { const a = q / 10 * 6.283, rad = cr * (q % 2 ? .55 : 1); q ? g.lineTo(x + Math.cos(a) * rad, y + Math.sin(a) * rad) : g.moveTo(x + rad, y); } g.closePath(); }
+      else g.arc(x, y, cr, 0, 6.283);
+      g.fill();
+    }
+    // leaf speckle
+    for (let k = 0; k < 420; k++) {
+      const x = rr() * S, y = rr() * S; if (!inside(x, y)) continue;
+      const lite = ((x - r) + (y - r)) < 0;
+      g.fillStyle = lite && rr() < .6 ? `rgba(230,240,180,${.1 + rr() * .14})` : `rgba(10,18,4,${.12 + rr() * .2})`;
+      g.fillRect(x, y, 1 + rr() * 1.4, 1 + rr() * 1.4);
+    }
+    // self-shadow toward the south-east rim
+    const sh = g.createRadialGradient(r - r * .3, r - r * .32, r * .2, r, r, r * 1.08);
+    sh.addColorStop(0, 'rgba(0,0,0,0)'); sh.addColorStop(.72, 'rgba(0,0,0,.05)'); sh.addColorStop(1, 'rgba(6,10,2,.5)');
+    g.fillStyle = sh; g.fillRect(0, 0, S, S);
+    g.restore();
+    sil(); g.lineWidth = 1.2; g.strokeStyle = 'rgba(10,16,4,.45)'; g.stroke();
     return c;
   };
-  const pals = [['#89a553', '#5a7a31', '#2f4419'], ['#7f9a4a', '#52702c', '#2c4017'], ['#95ab5a', '#62803a', '#364d1f'],
-                ['#6f8c3f', '#47642a', '#283a15'], ['#9ea95c', '#6c7a35', '#3b481c'], ['#638340', '#3f5d28', '#223514']];
+  const hexRgb3 = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const pals = [
+    [['#8fae58', '#56762f', '#24361a'], 'leaf'], [['#7fa04c', '#4c6c2a', '#1f3116'], 'leaf'], [['#9cb35e', '#61803a', '#2a3d1b'], 'leaf'],
+    [['#6f9142', '#43622a', '#1a2c12'], 'leaf'], [['#a9b47a', '#738257', '#36452a'], 'leaf'],                   // pale: willow / poplar
+    [['#b4bf8c', '#7c8a63', '#3c4a30'], 'leaf'], [['#5f8046', '#36553a', '#15261a'], 'pine'], [['#6b8a4a', '#3d5c38', '#182a17'], 'pine'],
+  ];
   const crowns = [];
-  pals.forEach((p, i) => { crowns.push(crown(p[0], p[1], p[2], i)); crowns.push(crown(p[0], p[1], p[2], i + 7)); });
-  const shadow = rvCanvas(64, 64), shg = shadow.getContext('2d');
-  const sgr = shg.createRadialGradient(32, 32, 6, 32, 32, 32); sgr.addColorStop(0, 'rgba(8,14,3,.62)'); sgr.addColorStop(1, 'rgba(8,14,3,0)');
-  shg.fillStyle = sgr; shg.fillRect(0, 0, 64, 64);
+  pals.forEach(([p, kind], i) => { crowns.push(crown(p, i * 2 + 1, kind)); if (kind === 'leaf') crowns.push(crown(p, i * 2 + 2, kind)); });
+  // ground shadow: soft, stretched away from the sun (drawn offset to the south-east)
+  const shadow = rvCanvas(128, 128), shg = shadow.getContext('2d');
+  shg.filter = 'blur(7px)'; shg.fillStyle = 'rgba(6,12,2,.62)';
+  shg.beginPath(); shg.ellipse(64, 64, 42, 34, Math.PI / 4, 0, 6.283); shg.fill(); shg.filter = 'none';
   // shell-stripped tree: bare grey-brown branches
   const burnt = rvCanvas(64, 64), bg = burnt.getContext('2d');
   bg.strokeStyle = '#4a4036'; bg.lineCap = 'round';
   for (let k = 0; k < 7; k++) { const a = k * .9 + .3; bg.lineWidth = 3 - k * .25; bg.beginPath(); bg.moveTo(32, 32); bg.lineTo(32 + Math.cos(a) * (14 + k * 2), 32 + Math.sin(a) * (14 + k * 2)); bg.stroke(); }
   bg.fillStyle = '#2e2924'; bg.beginPath(); bg.arc(32, 32, 4, 0, 7); bg.fill();
-  RV.tex = { grass, canopy, stripe, crowns, shadow, burnt };
+  // a felled trunk lying on the ground
+  const felled = rvCanvas(64, 64), fg = felled.getContext('2d');
+  fg.lineCap = 'round'; fg.strokeStyle = 'rgba(0,0,0,.35)'; fg.lineWidth = 6; fg.beginPath(); fg.moveTo(14, 42); fg.lineTo(52, 26); fg.stroke();
+  fg.strokeStyle = '#5a4a38'; fg.lineWidth = 5; fg.beginPath(); fg.moveTo(12, 40); fg.lineTo(50, 24); fg.stroke();
+  fg.strokeStyle = '#7d6a50'; fg.lineWidth = 1.5; fg.beginPath(); fg.moveTo(13, 38.5); fg.lineTo(50, 22.5); fg.stroke();
+  fg.fillStyle = '#c9ac7c'; fg.beginPath(); fg.arc(12, 40, 2.6, 0, 7); fg.fill();
+  for (let k = 0; k < 9; k++) { fg.fillStyle = `rgba(${60 + k * 5},${80 + k * 4},40,.55)`; fg.beginPath(); fg.arc(40 + Math.cos(k) * 10, 28 + Math.sin(k * 1.7) * 8, 4 + (k % 3), 0, 7); fg.fill(); }
+  RV.tex = { grass, canopy, stripe, crowns, shadow, burnt, felled };
   return RV.tex;
 }
 
@@ -10334,8 +10398,11 @@ function rvDrawTile(c, coords, dpr) {
     return ix >= 0 && iy >= 0 && ix < RV_MS && iy < RV_MS && mask[(iy * RV_MS + ix) * 4 + 3] > 127; };
   const woods = G.woods.inBox(s, w, n, e);
   const impacts = RV.impacts.filter(im => im.lat < n + .001 && im.lat > s - .001 && im.lng > w - .0015 && im.lng < e + .0015);
-  const damagedAt = (lat, lng) => {
-    for (const im of impacts) { const dy = (lat - im.lat) * 111320, dx = (lng - im.lng) * 111320 * RV_COS; if (dx * dx + dy * dy < im.r * im.r * 1.6) return true; }
+  const damagedAt = (lat, lng, key) => {
+    for (const im of impacts) {
+      const dy = (lat - im.lat) * 111320, dx = (lng - im.lng) * 111320 * RV_COS, d2 = dx * dx + dy * dy, k = im.kill ?? im.r;
+      if (d2 < k * k && rvHash((key | 0) + (im.sd | 0), (im.sd | 0) * 3 + 17) < (im.p ?? .6) * (1 - .6 * d2 / (k * k))) return true;
+    }
     return false;
   };
 
@@ -10345,7 +10412,7 @@ function rvDrawTile(c, coords, dpr) {
     if (z >= 16) { ctx.save(); ctx.clip(); ctx.fillStyle = stripePat(gd.ang, Math.max(2.5, 1.2 / mpp)); ctx.fillRect(0, 0, 256, 256); ctx.restore(); }
     ctx.strokeStyle = 'rgba(60,52,34,.45)'; ctx.lineWidth = .7; ctx.stroke();
   }
-  const yardTrees = z >= 15 ? G.ytrees.inBox(s, w, n, e).map(t => ({ x: px(t.p), y: py(t.p), r: t.rM / mpp, h: t.h })) : [];
+  const yardTrees = z >= 15 ? G.ytrees.inBox(s, w, n, e).map(t => ({ x: px(t.p), y: py(t.p), r: t.rM / mpp, h: t.h, burnt: impacts.length && damagedAt(t.p[0], t.p[1], (t.h * 1e7) | 0) })) : [];
   if (z >= 14) for (const hs of G.houses.inBox(s, w, n, e)) roofs.push({ pts: hs.ring.map(p => [px(p), py(p)]), ang: hs.ang, h: hs.h, hM: hs.hM });
   for (const b of (z >= 13 ? G.bld.inBox(s, w, n, e) : [])) roofs.push({ pts: b.ring.map(p => [px(p), py(p)]), ang: b.ang, h: b.h, hM: b.kind === 'kml' ? 6 : 5 });
 
@@ -10369,12 +10436,15 @@ function rvDrawTile(c, coords, dpr) {
         const x = px([lat, lng]), y = py([lat, lng]);
         if (x < -RV_M || y < -RV_M || x > 256 + RV_M || y > 256 + RV_M || !at(wmask, x, y)) continue;
         const h3 = rvHash(i * 5 + 1, j * 3 + 2);
-        crowns.push({ x, y, r: sp * (.62 + .42 * h3) / mpp, h: h1, burnt: impacts.length && damagedAt(lat, lng) });
+        crowns.push({ x, y, r: sp * (.62 + .42 * h3) / mpp, h: h1, burnt: impacts.length && damagedAt(lat, lng, i * 7919 + j) });
       }
       crowns.sort((a, b) => a.y - b.y);
-      for (const c of crowns) if (!c.burnt) ctx.drawImage(T.shadow, c.x - c.r * .55, c.y - c.r * .35, c.r * 2.3, c.r * 2.3);
+      for (const c of crowns) if (!c.burnt) ctx.drawImage(T.shadow, c.x - c.r * .9, c.y - c.r * .75, c.r * 2.8, c.r * 2.8);
       for (const c of crowns) {
-        if (c.burnt) { if (c.h < .55) ctx.drawImage(T.burnt, c.x - c.r * .7, c.y - c.r * .7, c.r * 1.4, c.r * 1.4); }
+        if (c.burnt) {
+          if (c.h < .45) ctx.drawImage(T.burnt, c.x - c.r * .7, c.y - c.r * .7, c.r * 1.4, c.r * 1.4);
+          else { ctx.save(); ctx.translate(c.x, c.y); ctx.rotate(c.h * 37); ctx.drawImage(T.felled, -c.r, -c.r, c.r * 2, c.r * 2); ctx.restore(); }
+        }
         else ctx.drawImage(T.crowns[(c.h * T.crowns.length) | 0], c.x - c.r, c.y - c.r, c.r * 2, c.r * 2);
       }
     }
@@ -10382,6 +10452,7 @@ function rvDrawTile(c, coords, dpr) {
 
   // 7 ─ shell craters (scorched ground, ejecta ring, dark pit)
   for (const im of impacts) {
+    if (!im.r) continue;
     const x = px([im.lat, im.lng]), y = py([im.lat, im.lng]), r = Math.max(2, im.r / mpp);
     const g1 = ctx.createRadialGradient(x, y, r * .2, x, y, r * 1.5);
     g1.addColorStop(0, 'rgba(34,28,20,.55)'); g1.addColorStop(1, 'rgba(34,28,20,0)');
@@ -10390,44 +10461,133 @@ function rvDrawTile(c, coords, dpr) {
     ctx.fillStyle = '#2a2219'; ctx.beginPath(); ctx.arc(x + r * .05, y + r * .06, r * .42, 0, 7); ctx.fill();
   }
 
-  // 8 ─ roofs: drop shadow, base colour, shaded slope, ridge line, corrugation, outline
+  // 8 ─ roofs: hip, gable or flat roofs built from the outline. Facets are shaded by the sun (north-west); clay
+  //      tiles, corrugated metal or asbestos sheets, replaced sheets, moss/rust/soot, chimneys, extruded shadow.
+  const LX = -.7071, LY = -.7071;
   for (const rf of roofs) {
     const pts = rf.pts, st = RV_ROOFS[(rf.h * RV_ROOFS.length) | 0];
-    let cx = 0, cy = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const p of pts) { cx += p[0]; cy += p[1]; if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
-    cx /= pts.length; cy /= pts.length;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
     if (x1 < -RV_M || y1 < -RV_M || x0 > 256 + RV_M || y0 > 256 + RV_M) continue;   // cull by extent, not centre
-    const path = () => { ctx.beginPath(); pts.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); };
-    const sh = Math.min(9, rf.hM / mpp);
-    ctx.save(); ctx.translate(sh * .55, sh * .8); path(); ctx.fillStyle = 'rgba(12,14,8,.34)'; ctx.fill(); ctx.restore();
+    const poly = (P, close = true) => { ctx.beginPath(); P.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); if (close) ctx.closePath(); };
+    const path = () => poly(pts);
+    const hr = (k) => rvHash(((rf.h * 1e7) | 0) + k * 7919, k * 31 + 5);
+    // extruded shadow (walls + eaves), sun from the north-west
+    const sh = Math.min(14, rf.hM / mpp);
+    for (const t of [.35, .7, 1]) { ctx.save(); ctx.translate(sh * .55 * t, sh * .8 * t); path(); ctx.fillStyle = `rgba(10,12,6,${t === 1 ? .3 : .14})`; ctx.fill(); ctx.restore(); }
     path(); ctx.fillStyle = st.base; ctx.fill();
-    if (z >= 15) {
-      ctx.save(); path(); ctx.clip();
-      const ux = Math.cos(rf.ang), uy = Math.sin(rf.ang), nx = -uy, ny = ux, L = 4 * (x1 - x0 + y1 - y0) + 64, sg = (nx + ny) > 0 ? 1 : -1;
-      ctx.beginPath(); ctx.moveTo(cx - ux * L, cy - uy * L); ctx.lineTo(cx + ux * L, cy + uy * L);
-      ctx.lineTo(cx + ux * L + sg * nx * L, cy + uy * L + sg * ny * L); ctx.lineTo(cx - ux * L + sg * nx * L, cy - uy * L + sg * ny * L);
-      ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fill();
-      if (st.metal && z >= 17) {
-        ctx.strokeStyle = 'rgba(255,255,255,.09)'; ctx.lineWidth = .8; const step = Math.max(2, .9 / mpp);
-        for (let t = -L; t < L; t += step) { ctx.beginPath(); ctx.moveTo(cx + ux * t - nx * L, cy + uy * t - ny * L); ctx.lineTo(cx + ux * t + nx * L, cy + uy * t + ny * L); ctx.stroke(); }
+    if (z < 15) { path(); ctx.strokeStyle = 'rgba(22,16,10,.5)'; ctx.lineWidth = .7; ctx.stroke(); continue; }
+    // oriented box: u along the long axis
+    let ca = Math.cos(rf.ang), sa = Math.sin(rf.ang);
+    const ext = () => { let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+      for (const p of pts) { const u = p[0] * ca + p[1] * sa, v = -p[0] * sa + p[1] * ca; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+      return [u0, u1, v0, v1]; };
+    let [u0, u1, v0, v1] = ext();
+    if (v1 - v0 > u1 - u0) { [ca, sa] = [-sa, ca]; [u0, u1, v0, v1] = ext(); }
+    const S = (u, v) => [u * ca - v * sa, u * sa + v * ca];
+    let area = 0; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) area += (pts[j][0] + pts[i][0]) * (pts[j][1] - pts[i][1]);
+    const Lp = u1 - u0, Wp = v1 - v0, rect = Lp * Wp > 0 && Math.abs(area / 2) / (Lp * Wp) > .88;
+    const flat = Wp * mpp > 15 || (!rect && Wp * mpp > 11);
+    const kind = st.metal ? 'metal' : parseInt(st.base.slice(1, 3), 16) > 140 && parseInt(st.base.slice(3, 5), 16) < 100 ? 'tile' : 'sheet';
+    const vm = (v0 + v1) / 2, half = Wp / 2, hip = rect && hr(1) > .42;
+    // facets: [polygon, outward normal (screen), eave direction]
+    const nU = S(1, 0), nV = S(0, 1), F = [];
+    if (flat) F.push([pts, null, nU]);
+    else if (rect) {
+      const a = hip ? half : 0;
+      F.push([[S(u0, v0), S(u1, v0), S(u1 - a, vm), S(u0 + a, vm)], [-nV[0], -nV[1]], nU]);
+      F.push([[S(u0, v1), S(u1, v1), S(u1 - a, vm), S(u0 + a, vm)], nV, nU]);
+      if (hip) { F.push([[S(u0, v0), S(u0, v1), S(u0 + a, vm)], [-nU[0], -nU[1]], nV]); F.push([[S(u1, v0), S(u1, v1), S(u1 - a, vm)], nU, nV]); }
+    } else {
+      F.push([[S(u0 - 9, v0 - 9), S(u1 + 9, v0 - 9), S(u1 + 9, vm), S(u0 - 9, vm)], [-nV[0], -nV[1]], nU]);
+      F.push([[S(u0 - 9, v1 + 9), S(u1 + 9, v1 + 9), S(u1 + 9, vm), S(u0 - 9, vm)], nV, nU]);
+    }
+    ctx.save(); path(); ctx.clip();
+    const fine = z >= 17, lw = Math.max(.5, Math.min(1, .05 / mpp));
+    for (const [P, n, e] of F) {
+      ctx.save(); poly(P); ctx.clip();
+      if (n) {
+        const b = n[0] * LX + n[1] * LY;
+        ctx.fillStyle = b > 0 ? `rgba(255,248,225,${.17 * b})` : `rgba(0,0,0,${.32 * -b})`; ctx.fillRect(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
       }
-      ctx.beginPath(); ctx.moveTo(cx - ux * L, cy - uy * L); ctx.lineTo(cx + ux * L, cy + uy * L);
-      ctx.strokeStyle = st.ridge; ctx.lineWidth = Math.max(1, .35 / mpp); ctx.stroke();
+      if (fine) {
+        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, Rr = (x1 - x0 + y1 - y0) + 8, sl = n ?? [-e[1], e[0]];
+        const lines = (dir, step, col, w) => { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath();
+          const q = [-dir[1], dir[0]]; for (let t = -Rr; t <= Rr; t += step) { ctx.moveTo(cx + q[0] * t - dir[0] * Rr, cy + q[1] * t - dir[1] * Rr); ctx.lineTo(cx + q[0] * t + dir[0] * Rr, cy + q[1] * t + dir[1] * Rr); } ctx.stroke(); };
+        if (flat) { lines(e, Math.max(3, 1.1 / mpp), 'rgba(0,0,0,.08)', lw); }
+        else if (kind === 'tile') {
+          const step = Math.max(2.2, .34 / mpp);
+          lines(e, step, 'rgba(40,14,6,.3)', lw);                                         // courses parallel to the eave
+          lines(sl, Math.max(2, .26 / mpp), 'rgba(40,14,6,.12)', lw * .8);                 // tile joints
+          lines(e, step, 'rgba(255,220,190,.08)', lw * .6);
+        } else if (kind === 'metal') {
+          lines(sl, Math.max(1.5, .2 / mpp), 'rgba(255,255,245,.1)', lw);                  // corrugation down the slope
+          lines(sl, Math.max(3, .4 / mpp), 'rgba(0,0,0,.12)', lw);
+        } else {
+          lines(sl, Math.max(1.8, .18 / mpp), 'rgba(0,0,0,.1)', lw);                       // asbestos sheet waves
+          lines(e, Math.max(4, 1.15 / mpp), 'rgba(0,0,0,.16)', lw);                        // sheet overlaps
+        }
+      }
       ctx.restore();
     }
-    path(); ctx.strokeStyle = 'rgba(22,16,10,.55)'; ctx.lineWidth = .8; ctx.stroke();
+    // weathering: replaced sheets, moss / rust / soot blotches
+    if (fine) {
+      if (kind !== 'tile' && !flat && hr(2) > .45) for (let k = 0; k < 1 + (hr(3) * 3 | 0); k++) {
+        const uu = u0 + hr(10 + k) * (Lp - 1.2 / mpp), vv = hr(20 + k) > .5 ? v0 : vm, w = Math.max(3, 1.1 / mpp);
+        poly([S(uu, vv), S(uu + w, vv), S(uu + w, vv + half), S(uu, vv + half)]);
+        ctx.fillStyle = hr(30 + k) > .5 ? 'rgba(160,165,150,.35)' : 'rgba(60,70,55,.32)'; ctx.fill();
+      }
+      for (let k = 0; k < 2 + (hr(4) * 4 | 0); k++) {
+        const [bx, by] = S(u0 + hr(40 + k) * Lp, v0 + hr(50 + k) * Wp), r = Math.max(2, (.5 + hr(60 + k) * 1.6) / mpp);
+        const col = kind === 'metal' ? (hr(70 + k) > .4 ? '104,72,44' : '40,36,30') : kind === 'tile' ? (hr(70 + k) > .5 ? '70,90,40' : '40,30,24') : (hr(70 + k) > .5 ? '78,96,52' : '30,30,28');
+        const gr = ctx.createRadialGradient(bx, by, 0, bx, by, r); gr.addColorStop(0, `rgba(${col},.26)`); gr.addColorStop(1, `rgba(${col},0)`);
+        ctx.fillStyle = gr; ctx.fillRect(bx - r, by - r, r * 2, r * 2);
+      }
+    }
+    if (flat) {                                                                          // parapet + roof units
+      ctx.lineWidth = Math.max(1, .5 / mpp); ctx.strokeStyle = 'rgba(255,255,240,.12)'; path(); ctx.stroke();
+      if (fine) for (let k = 0; k < 2 + (hr(5) * 3 | 0); k++) {
+        const [bx, by] = S(u0 + (.15 + hr(80 + k) * .7) * Lp, v0 + (.2 + hr(90 + k) * .6) * Wp), s2 = Math.max(1.5, (.6 + hr(95 + k) * .6) / mpp);
+        ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fillRect(bx - s2 / 2 + s2 * .3, by - s2 / 2 + s2 * .45, s2, s2);
+        ctx.fillStyle = '#8d8f88'; ctx.fillRect(bx - s2 / 2, by - s2 / 2, s2, s2);
+      }
+    }
+    ctx.restore();
+    // ridge and hips
+    if (!flat && rect) {
+      const a = hip ? half : 0;
+      ctx.lineCap = 'round'; ctx.strokeStyle = st.ridge; ctx.lineWidth = Math.max(1, .3 / mpp);
+      poly([S(u0 + a, vm), S(u1 - a, vm)], false); ctx.stroke();
+      if (hip) { ctx.lineWidth = Math.max(.7, .16 / mpp); ctx.strokeStyle = 'rgba(30,20,14,.5)';
+        for (const [p, q] of [[S(u0, v0), S(u0 + a, vm)], [S(u0, v1), S(u0 + a, vm)], [S(u1, v0), S(u1 - a, vm)], [S(u1, v1), S(u1 - a, vm)]]) { poly([p, q], false); ctx.stroke(); } }
+      // chimney on the ridge (village houses)
+      if (rf.hM < 6 && hr(6) > .25 && z >= 16) {
+        const [cx, cy] = S(u0 + a + (Lp - 2 * a) * (.25 + hr(7) * .5), vm + (hr(8) - .5) * half * .5), c = Math.max(2, .55 / mpp), csh = Math.max(1.5, 1 / mpp);
+        ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(cx - c / 2 + csh * .55, cy - c / 2 + csh * .8, c, c);
+        ctx.fillStyle = '#7b4c39'; ctx.fillRect(cx - c / 2, cy - c / 2, c, c);
+        ctx.fillStyle = 'rgba(255,230,200,.25)'; ctx.fillRect(cx - c / 2, cy - c / 2, c, c * .3);
+        ctx.fillStyle = '#1c1612'; ctx.fillRect(cx - c * .22, cy - c * .22, c * .44, c * .44);
+      }
+    } else if (!flat) {
+      const [ax, ay] = S(u0, vm), [bx2, by2] = S(u1, vm);
+      ctx.save(); path(); ctx.clip(); ctx.strokeStyle = st.ridge; ctx.lineWidth = Math.max(1, .3 / mpp); poly([[ax, ay], [bx2, by2]], false); ctx.stroke(); ctx.restore();
+    }
+    path(); ctx.strokeStyle = 'rgba(22,16,10,.6)'; ctx.lineWidth = .8; ctx.stroke();
   }
   // yard trees overhang roofs a little
   for (const t of yardTrees) {
-    ctx.drawImage(T.shadow, t.x - t.r * .55, t.y - t.r * .35, t.r * 2.3, t.r * 2.3);
+    if (t.burnt) { ctx.drawImage(T.burnt, t.x - t.r * .7, t.y - t.r * .7, t.r * 1.4, t.r * 1.4); continue; }
+    ctx.drawImage(T.shadow, t.x - t.r * .9, t.y - t.r * .75, t.r * 2.8, t.r * 2.8);
     ctx.drawImage(T.crowns[(t.h * T.crowns.length) | 0], t.x - t.r, t.y - t.r, t.r * 2, t.r * 2);
   }
 }
 
 // Shell impacts leave a crater and strip the canopy around it (visual; redraws affected tiles)
 function rvAddImpact(latlng, type) {
-  const r = { shell: 16, mortar: 10, fpv: 5 }[type] ?? 8;
-  RV.impacts.push({ lat: latlng.lat, lng: latlng.lng, r });
+  // crater radius (m), radius trees can come down in (m), chance for a tree right at the burst (less further out):
+  // a heavy shell fells a handful of trees, not the whole stand; an AP shot only now and then fells one
+  const [r, kill, pk] = { shell: [6, 9, .65], mortar: [4, 6, .55], fpv: [1.8, 3, .4], tank: [3, 5, .5], ap: [0, 3.2, .3] }[type] ?? [4, 5, .5];
+  RV.impacts.push({ lat: latlng.lat, lng: latlng.lng, r, kill, p: pk, sd: (Math.random() * 1e9) | 0 });
   if (RV.impacts.length > 500) RV.impacts.shift();
   if (!map.hasLayer(realisticLayer)) return;
   for (const key in realisticLayer._tiles) {
@@ -12443,63 +12603,118 @@ function art(role, side) {
 }
 
 // ═══ soldiers ═══
+// Seen from straight above like a drone camera: helmet with cover, shoulders and plate carrier, assault pack
+// with a rolled mat, arms forward on the weapon. Lit from the north-west (the ground shadow comes from CSS).
 const UNI = {
-  blue: { camo: 'u_mm14', carrier: '#5c5a3d', helmet: '#706a4b', tape: '#f4d21f', pack: '#4d4c35', glove: '#26251f', boot: '#2b2620' },
-  red:  { camo: 'u_emr',  carrier: '#4d5433', helmet: null,       tape: '#eeeeea', pack: '#4a4e32', glove: '#22221d', boot: '#1f1d19' },
+  blue: { camo: 'u_mm14', carrier: '#5f5b3e', helmet: '#77704f', tape: '#f4d21f', pack: '#4f4d36', roll: '#3c4a39', glove: '#2a2823', boot: '#2d2821', cups: '#25261f' },
+  red:  { camo: 'u_emr',  carrier: '#4f5634', helmet: null,       tape: '#eeeeea', pack: '#4b5033', roll: '#55583c', glove: '#24241e', boot: '#211e1a', cups: null },
 };
-const FR = 72, FM = 1.4, FS = FR / FM;            // frame px, frame metres, px per metre
+const FR = 96, FM = 1.4, FS = FR / FM;            // frame px, frame metres, px per metre
 const KINDS = ['rifle', 'mg', 'rpg', 'op', 'crew'];
-function limb(g, x0, y0, x1, y1, w, fill) { g.lineCap = 'round'; g.lineWidth = w + .03; g.strokeStyle = 'rgba(12,13,8,.85)'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.lineWidth = w; g.strokeStyle = fill; g.stroke(); }
+// a limb: dark outline, cloth fill, a lit edge toward the north-west and a shaded one away from it
+function limb(g, x0, y0, x1, y1, w, fill) {
+  g.lineCap = 'round'; g.lineWidth = w + .03; g.strokeStyle = 'rgba(12,13,8,.85)'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+  g.lineWidth = w; g.strokeStyle = fill; g.stroke();
+  const L = Math.hypot(x1 - x0, y1 - y0) || 1; let nx = -(y1 - y0) / L, ny = (x1 - x0) / L; if (nx + ny > 0) { nx = -nx; ny = -ny; }
+  for (const [s, col] of [[1, 'rgba(255,250,222,.2)'], [-1, 'rgba(0,0,0,.25)']]) {
+    const ox = nx * w * .24 * s, oy = ny * w * .24 * s;
+    g.lineWidth = w * .32; g.strokeStyle = col; g.beginPath(); g.moveTo(x0 + ox, y0 + oy); g.lineTo(x1 + ox, y1 + oy); g.stroke();
+  }
+}
+// round shading over whatever is clipped: highlight up-left, dark rim down-right
+function sphere(g, x, y, rx, ry, k = 1) {
+  g.save(); g.translate(x, y); g.scale(rx, ry);
+  const gr = g.createRadialGradient(-.42, -.46, .03, -.06, -.06, 1.16);
+  gr.addColorStop(0, `rgba(255,251,228,${.5 * k})`); gr.addColorStop(.3, `rgba(255,251,228,${.12 * k})`);
+  gr.addColorStop(.62, 'rgba(0,0,0,0)'); gr.addColorStop(.88, `rgba(0,0,0,${.3 * k})`); gr.addColorStop(1, `rgba(0,0,0,${.58 * k})`);
+  g.fillStyle = gr; g.fillRect(-1.4, -1.4, 2.8, 2.8); g.restore();
+}
 function soldier(g, side, kind, pose) {
   const U = UNI[side], cm = pat(g, U.camo, FS), prone = pose === 3, step = pose === 1 ? 1 : pose === 2 ? -1 : 0;
-  g.save(); if (prone) g.scale(.74, .74);
-  const boot = (x, y) => { g.beginPath(); g.ellipse(x, y, .055, .13, 0, 0, Math.PI * 2); g.fillStyle = U.boot; g.fill(); };
-  // legs
-  if (prone) { for (const sx of [-1, 1]) { limb(g, sx * .1, .3, sx * .2, .82, .15, cm); boot(sx * .22, .9); } }
-  else if (step) { limb(g, -.11, .02, -.12, -.12 * step + .06, .14, cm); limb(g, .11, .02, .12, .16 * step + .06, .14, cm); boot(-.12, -.2 * step + .05); boot(.12, .24 * step + .05); }
-  else { boot(-.12, .1); boot(.12, .1); }
-  // backpack / slung weapon on the back
-  const back = kind === 'rifle' || kind === 'mg' || kind === 'op';
-  if (back && !prone) panel(g, () => R(g, -.16, .06, .32, .2, .05), U.pack, { ao: .03, lw: .02 });
-  // torso + plate carrier
-  const ty = prone ? -.1 : 0, tl = prone ? .5 : .27;
-  panel(g, () => R(g, -.24, ty - .13, .48, tl, .11), cm, { ao: .04, lw: .022 });
-  panel(g, () => R(g, -.18, ty - .12, .36, tl - .03, .05), U.carrier, { ao: .03, lw: .018, hl: true });
-  for (let i = 0; i < 3; i++) { R(g, -.15 + i * .105, ty - .135, .09, .07, .015); g.fillStyle = U.carrier; g.fill(); g.lineWidth = .012; g.strokeStyle = 'rgba(0,0,0,.6)'; g.stroke(); }
-  // arms + weapon
-  const sw = pose === 1 ? .04 : pose === 2 ? -.04 : 0;
-  const armL = (hx, hy) => { limb(g, -.2, -.05, hx, hy, .095, cm); C(g, hx, hy, .04); g.fillStyle = U.glove; g.fill(); };
-  const armR = (hx, hy) => { limb(g, .2, -.03, hx, hy, .095, cm); C(g, hx, hy, .04); g.fillStyle = U.glove; g.fill(); };
-  const tape = () => { g.lineWidth = .1; g.strokeStyle = U.tape; for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * .23, -.1 + (prone ? -.06 : 0)); g.lineTo(sx * .25, -.01 + (prone ? -.06 : 0)); g.stroke(); } };
-  const slung = () => { g.lineWidth = .045; g.strokeStyle = '#1d1e1a'; g.beginPath(); g.moveTo(-.24, .2); g.lineTo(.22, -.06); g.stroke(); g.lineWidth = .02; g.strokeStyle = 'rgba(160,150,120,.3)'; g.stroke(); };
-  if (prone) {
-    const W = kind === 'mg' ? [.06, -.05, .02, -1.0] : kind === 'rpg' ? [.16, .2, .16, -.9] : [.07, -.08, .03, -.92];
-    tube(g, W[0], W[1], W[2], W[3], kind === 'rpg' ? .075 : .05, '#1d1e1a', kind === 'rpg' ? .075 : .045);
-    if (kind === 'rpg') tube(g, .16, -.9, .16, -1.15, .09, '#3d4429', .03);
-    armL(-.02, -.62); armR(.1, -.32); tape();
-  } else if (kind === 'rifle') {
-    tube(g, .13, .07, .04, -.66, .045, '#1b1c18', .04); R(g, .03, -.24, .07, .1, .02); g.fillStyle = '#121310'; g.fill(); R(g, .06, -.14, .05, .08, .01); g.fillStyle = '#0d0e0c'; g.fill();
-    armL(.05 + sw * .2, -.4); armR(.11, -.12); tape();
-  } else if (kind === 'mg') {
-    tube(g, .16, .1, .07, -.84, .055, '#1a1b17', .045); R(g, -.04, -.3, .12, .13, .02); g.fillStyle = '#2f3427'; g.fill(); g.lineWidth = .012; g.strokeStyle = '#000'; g.stroke();
-    armL(.06, -.42); armR(.14, -.1); tape();
-  } else if (kind === 'rpg') {
-    tube(g, .17, .44, .17, -.5, .075, '#4f4a2c'); tube(g, .17, -.5, .17, -.8, .09, '#3c4428', .03); R(g, .13, -.12, .08, .12, .02); g.fillStyle = '#1b1c18'; g.fill();
-    armL(.12, -.32); armR(.18, -.08); tape(); slung();
-  } else if (kind === 'op') {
-    slung(); R(g, -.11, -.36, .22, .12, .03); g.fillStyle = '#26282b'; g.fill(); g.lineWidth = .012; g.strokeStyle = '#000'; g.stroke();
-    g.lineWidth = .012; g.strokeStyle = '#555'; for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * .08, -.36); g.lineTo(sx * .1, -.5); g.stroke(); }
-    armL(-.08, -.3); armR(.08, -.3); tape();
-  } else {
-    slung(); armL(-.27 - sw, .1 + sw * 2); armR(.27 + sw, .1 - sw * 2); tape();
+  g.save(); if (prone) { g.translate(0, -.03); g.scale(.68, .68); }        // a man lying down is ~2 m long: fit him in the 1.4 m frame
+  const ell = (x, y, rx, ry, rot = 0) => { g.beginPath(); g.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2); };
+  const shade = (path, x, y, rx, ry, k = 1) => { g.save(); path(); g.clip(); sphere(g, x, y, rx, ry, k); g.restore(); };
+  const edge = (path, w = .016, a = .82) => { path(); g.lineWidth = w; g.strokeStyle = `rgba(10,11,7,${a})`; g.stroke(); };
+  const part = (path, fill, sx, sy, rx, ry, k = 1, w) => { path(); g.fillStyle = fill; g.fill(); shade(path, sx, sy, rx, ry, k); edge(path, w); };
+  const boot = (x, y) => { const p = () => ell(x, y, .06, .13); part(p, U.boot, x, y, .06, .13, .9, .012); };
+  // legs: stretched out behind when prone, alternating boots when walking
+  if (prone) { for (const sx of [-1, 1]) { limb(g, sx * .09, .3, sx * .19, .74, .16, cm); boot(sx * .21, .82); } }
+  else if (step) { limb(g, -.1, .05, -.11, -.14 * step + .08, .15, cm); limb(g, .1, .05, .11, .16 * step + .08, .15, cm); boot(-.11, -.2 * step + .06); boot(.11, .24 * step + .06); }
+  else { boot(-.12, .13); boot(.12, .15); }
+  const ty = prone ? -.08 : 0;
+  // assault pack on the back with side pouches (riflemen add a rolled sleeping mat)
+  const pack = kind === 'rifle' || kind === 'mg' || kind === 'op';
+  if (pack) {
+    const py = ty + (prone ? .22 : .07);
+    const pk = () => R(g, -.175, py, .35, .27, .075);
+    part(pk, U.pack, 0, py + .12, .2, .17, .95);
+    R(g, -.14, py + .015, .28, .06, .03); g.fillStyle = 'rgba(0,0,0,.24)'; g.fill();
+    for (const sx of [-1, 1]) { const sp = () => R(g, sx > 0 ? .145 : -.205, py + .07, .06, .15, .025); part(sp, U.pack, sx * .17, py + .14, .05, .09, .8, .012); }
+    if (kind === 'rifle') tube(g, -.21, py + .26, .21, py + .26, .09, U.roll, .09, { cap: false });
   }
-  // helmet
-  const hy = prone ? -.38 : -.04;
-  g.beginPath(); g.ellipse(.02, hy + .03, .15, .14, 0, 0, Math.PI * 2); g.fillStyle = 'rgba(0,0,0,.28)'; g.fill();
-  panel(g, () => { g.beginPath(); g.ellipse(0, hy, .14, .15, 0, 0, Math.PI * 2); }, U.helmet ?? cm, { ao: .05, lw: .02 });
-  R(g, -.04, hy - .16, .08, .04, .01); g.fillStyle = '#1a1b16'; g.fill();                                         // NVG mount
-  g.beginPath(); g.ellipse(0, hy, .145, .155, 0, 0, Math.PI * 2); g.lineWidth = .018; g.strokeStyle = 'rgba(20,20,14,.6)'; g.stroke();
-  if (kind === 'op') { R(g, -.09, hy - .12, .18, .06, .02); g.fillStyle = '#111'; g.fill(); }                    // FPV goggles
+  // shoulders and upper body
+  const torso = () => ell(0, ty + (prone ? .1 : .02), .255, prone ? .31 : .175);
+  part(torso, cm, 0, ty + .02, .26, .2, 1.05, .02);
+  // plate carrier: back plate with MOLLE rows, shoulder pads
+  const pc = () => R(g, -.155, ty - .105, .31, prone ? .46 : .27, .065);
+  part(pc, U.carrier, 0, ty, .19, .22, .85, .016);
+  g.lineWidth = .009; g.strokeStyle = 'rgba(0,0,0,.34)';
+  for (let k = 0; k < (prone ? 7 : 4); k++) { g.beginPath(); g.moveTo(-.125, ty - .04 + k * .055); g.lineTo(.125, ty - .04 + k * .055); g.stroke(); }
+  for (const sx of [-1, 1]) { const sp = () => R(g, sx > 0 ? .07 : -.145, ty - .14, .075, .065, .02); part(sp, U.carrier, sx * .1, ty - .11, .05, .04, .7, .01); }
+  if (!pack) { R(g, -.065, ty + .04, .13, .11, .025); g.fillStyle = 'rgba(0,0,0,.2)'; g.fill(); R(g, .03, ty + .02, .03, .1, .01); g.fillStyle = '#1b1c17'; g.fill(); }   // radio + antenna base
+  // arms and weapon
+  const sw = pose === 1 ? .04 : pose === 2 ? -.04 : 0;
+  const hand = (x, y) => { const p = () => C(g, x, y, .042); part(p, U.glove, x, y, .042, .042, .8, .01); };
+  const arm = (sx, ex, ey, hx, hy) => { const s0 = [sx * .205, ty - .05]; limb(g, s0[0], s0[1], ex, ey, .1, cm); limb(g, ex, ey, hx, hy, .088, cm); hand(hx, hy);
+    // arm band (yellow / white tape) on the upper arm
+    const t = .38, bx = s0[0] + (ex - s0[0]) * t, by = s0[1] + (ey - s0[1]) * t, a = Math.atan2(ey - s0[1], ex - s0[0]);
+    g.save(); g.translate(bx, by); g.rotate(a); R(g, -.03, -.058, .06, .116, .012); g.fillStyle = U.tape; g.fill(); g.lineWidth = .008; g.strokeStyle = 'rgba(0,0,0,.45)'; g.stroke(); g.restore(); };
+  const slung = () => { g.lineWidth = .046; g.strokeStyle = '#1d1e1a'; g.beginPath(); g.moveTo(-.25, .2); g.lineTo(.23, -.07); g.stroke(); g.lineWidth = .018; g.strokeStyle = 'rgba(170,160,130,.3)'; g.stroke(); };
+  const rifle = (x0, y0, x1, y1) => {                 // AK-74M: stock, receiver, magazine, handguard, muzzle brake, optic
+    tube(g, x0, y0, x0 + (x1 - x0) * .34, y0 + (y1 - y0) * .34, .05, '#1b1c18', .044);
+    const mx = x0 + (x1 - x0) * .42, my = y0 + (y1 - y0) * .42;
+    g.save(); g.translate(mx, my); g.rotate(Math.atan2(y1 - y0, x1 - x0) + Math.PI / 2); R(g, -.05, -.02, .055, .1, .018); g.fillStyle = '#26241e'; g.fill(); g.restore();   // magazine
+    tube(g, x0 + (x1 - x0) * .34, y0 + (y1 - y0) * .34, x0 + (x1 - x0) * .7, y0 + (y1 - y0) * .7, .048, '#2a2a24', .046);
+    tube(g, x0 + (x1 - x0) * .7, y0 + (y1 - y0) * .7, x1, y1, .022, '#141512', .026);
+    const ox = x0 + (x1 - x0) * .36, oy = y0 + (y1 - y0) * .36; C(g, ox, oy, .03); g.fillStyle = '#0d0e0c'; g.fill(); C(g, ox - .008, oy - .008, .01); g.fillStyle = 'rgba(120,170,190,.6)'; g.fill();
+  };
+  if (prone) {
+    if (kind === 'rpg') { tube(g, .16, .2, .16, -.9, .078, '#4f4a2c'); tube(g, .16, -.9, .16, -1.16, .092, '#3c4428', .032); }
+    else if (kind === 'mg') { tube(g, .06, -.05, .02, -1.02, .055, '#1a1b17', .045); R(g, -.05, -.4, .12, .12, .02); g.fillStyle = '#2f3427'; g.fill(); }
+    else rifle(.07, -.06, .03, -.94);
+    arm(-1, -.2, -.36, -.02, -.62); arm(1, .2, -.24, .1, -.32);
+  } else if (kind === 'rifle') {
+    rifle(.13, .08, .04, -.68);
+    arm(-1, -.19, -.24, .05 + sw * .2, -.42); arm(1, .23, -.05, .11, -.13);
+  } else if (kind === 'mg') {                          // PKM with the ammunition box
+    tube(g, .16, .1, .07, -.86, .056, '#1a1b17', .046); R(g, -.05, -.32, .13, .14, .02); g.fillStyle = '#2f3427'; g.fill(); g.lineWidth = .012; g.strokeStyle = '#000'; g.stroke();
+    tube(g, .088, -.74, .075, -.86, .03, '#0f100d', .03);
+    arm(-1, -.19, -.26, .06, -.44); arm(1, .24, -.04, .14, -.1);
+  } else if (kind === 'rpg') {                         // RPG-7 on the right shoulder, grenade forward
+    tube(g, .17, .46, .17, -.5, .078, '#4f4a2c'); tube(g, .17, -.5, .17, -.82, .094, '#3c4428', .032); R(g, .13, -.13, .08, .12, .02); g.fillStyle = '#1b1c18'; g.fill();
+    slung(); arm(-1, -.1, -.24, .12, -.33); arm(1, .27, -.02, .18, -.08);
+  } else if (kind === 'op') {                          // drone controller held in front, antennas up
+    slung(); R(g, -.115, -.38, .23, .13, .03); g.fillStyle = '#25272a'; g.fill(); g.lineWidth = .012; g.strokeStyle = '#000'; g.stroke();
+    R(g, -.07, -.36, .14, .08, .01); g.fillStyle = '#4c6b78'; g.fill();
+    g.lineWidth = .012; g.strokeStyle = '#555'; for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * .09, -.38); g.lineTo(sx * .11, -.53); g.stroke(); }
+    arm(-1, -.2, -.22, -.08, -.31); arm(1, .2, -.22, .08, -.31);
+  } else {
+    slung(); arm(-1, -.29 - sw, -.02 + sw, -.28 - sw, .13 + sw * 2); arm(1, .29 + sw, -.02 - sw, .28 + sw, .13 - sw * 2);
+  }
+  // helmet: cast shadow, cover, round shading, rim, NVG shroud (headset cups on the Ukrainian side)
+  const hy = prone ? -.36 : -.035, hr = .138;
+  ell(.035, hy + .045, hr + .01, hr * 1.02); g.fillStyle = 'rgba(0,0,0,.32)'; g.fill();
+  if (U.cups) for (const sx of [-1, 1]) { const cp = () => ell(sx * hr * .93, hy + .02, .04, .055); part(cp, U.cups, sx * hr * .93, hy + .02, .04, .055, .9, .01); }
+  const hm = () => ell(0, hy, hr, hr * 1.06);
+  hm(); g.fillStyle = U.helmet ?? cm; g.fill();
+  if (U.helmet) { g.save(); hm(); g.clip(); g.globalAlpha = .45; g.fillStyle = cm; g.fill(); g.restore(); }   // cover pattern through the scrim
+  g.save(); hm(); g.clip(); g.lineWidth = .008; g.strokeStyle = 'rgba(0,0,0,.22)';
+  for (let k = -2; k <= 2; k++) { g.beginPath(); g.moveTo(-hr, hy + k * .045 - .02); g.quadraticCurveTo(0, hy + k * .045 + .03, hr, hy + k * .045 - .02); g.stroke(); }   // cover folds
+  g.restore();
+  shade(hm, 0, hy, hr, hr * 1.06, 1.2);
+  edge(hm, .02);
+  R(g, -.04, hy - hr - .012, .08, .05, .014); g.fillStyle = '#1a1b16'; g.fill();                                   // NVG shroud
+  if (kind === 'op') { R(g, -.095, hy - .12, .19, .065, .025); g.fillStyle = '#111'; g.fill(); R(g, -.08, hy - .112, .16, .03, .012); g.fillStyle = 'rgba(90,110,130,.5)'; g.fill(); }   // FPV goggles
   g.restore();
 }
 const _sheets = {};
@@ -12507,11 +12722,12 @@ function sheet(side) {
   if (_sheets[side]) return _sheets[side];
   const c = document.createElement('canvas'); c.width = FR * 4; c.height = FR * KINDS.length;
   const g = c.getContext('2d'); g.lineJoin = 'round';
-  KINDS.forEach((k, row) => { for (let col = 0; col < 4; col++) { g.setTransform(FS, 0, 0, FS, col * FR + FR / 2, row * FR + FR / 2); soldier(g, side, k, col); } });
+  KINDS.forEach((k, row) => { for (let col = 0; col < 4; col++) {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.save(); g.beginPath(); g.rect(col * FR, row * FR, FR, FR); g.clip();     // nothing bleeds into the next frame
+    g.setTransform(FS, 0, 0, FS, col * FR + FR / 2, row * FR + FR / 2); soldier(g, side, k, col); g.restore(); } });
   g.setTransform(1, 0, 0, 1, 0, 0); grain(c, 8, side.length);
   return (_sheets[side] = blobUrl(c));
 }
-
 // ═══ crew-served weapons & trucks ═══
 const _eq = {};
 function eqArt(name) {
@@ -12626,7 +12842,7 @@ function visLL(m) {
 GFX.visLL = visLL;
 let zooming = false;
 map.on('zoomstart', () => { zooming = true; mc.classList.add('gfx-nozoom'); });
-map.on('zoomend', () => setTimeout(() => { zooming = false; mc.classList.remove('gfx-nozoom'); for (const m of allMarkers) { m._gfxPos = null; m._tkLast = null; } }, 80));
+map.on('zoomend', () => setTimeout(() => { zooming = false; mc.classList.remove('gfx-nozoom'); for (const m of allMarkers) m._gfxPos = null; }, 80));
 
 // ═══ particles (above the units): exhaust, dust, smoke, fire, muzzle blast, explosions ═══
 const FX = (() => {
@@ -12829,24 +13045,25 @@ function tick() {
       sm?.classList.toggle('u-firing', firing.has(m) || (manualCtl?.unit === m && dnow - (manualCtl.lastFire ?? 0) < 700));
       continue;
     }
-    if (!view.contains(ll)) { m._gfxPos = null; m._tkLast = null; continue; }
-    const M = GFX.model(m._role, m._side), vp = visLL(m), prev = m._gfxPos; m._gfxPos = vp;
+    const M = GFX.model(m._role, m._side), vp = visLL(m);
+    // track marks: recorded wherever the vehicle is — off-screen and through zooms too — so they never break up
+    const last = m._tkLast;
+    if (!last) { m._tkLast = vp; m._tkT = now; }
+    else {
+      const d = segMeters([last.lat, last.lng], [vp.lat, vp.lng]);
+      if (d > Math.max(45, 30 * (now - (m._tkT ?? now)) / 1000)) { m._tkLast = vp; m._tkT = now; }      // teleported / respawned
+      else if (d >= 1.1) {
+        const mid = [(last.lat + vp.lat) / 2, (last.lng + vp.lng) / 2], gnd = groundAt(mid);
+        if (gnd !== 'forest' && !waterAt(mid)) addSeg({ a: [last.lat, last.lng], b: [vp.lat, vp.lng], w: M.trackW, g: M.gauge, tyre: !M.tracked, k: gnd === 'road' ? .45 : gnd === 'urban' ? .55 : 1, t: dnow });
+        m._tkLast = vp; m._tkT = now; m._gnd = gnd;
+      }
+    }
+    if (!view.contains(ll)) { m._gfxPos = null; continue; }
+    const prev = m._gfxPos; m._gfxPos = vp;
     let spd = prev ? segMeters([prev.lat, prev.lng], [vp.lat, vp.lng]) / dt : 0;
     if (spd > 40) spd = 0;
     if (manualCtl?.unit === m) spd = Math.abs(manualCtl.v ?? 0);
     const h = m._heading ?? 0;
-    // track marks
-    const last = m._tkLast;
-    if (!last) m._tkLast = vp;
-    else {
-      const d = segMeters([last.lat, last.lng], [vp.lat, vp.lng]);
-      if (d > 45) m._tkLast = vp;
-      else if (d >= 1.1) {
-        const gnd = groundAt([vp.lat, vp.lng]);
-        if (gnd !== 'forest' && !waterAt([vp.lat, vp.lng])) addSeg({ a: [last.lat, last.lng], b: [vp.lat, vp.lng], w: M.trackW, g: M.gauge, tyre: !M.tracked, k: gnd === 'road' ? .45 : gnd === 'urban' ? .55 : 1, t: dnow });
-        m._tkLast = vp; m._gnd = gnd;
-      }
-    }
     if (!fxOn) continue;
     // diesel exhaust: a haze at idle, thick when moving (thicker still under throttle in manual)
     const acc = manualCtl?.unit === m && manualCtl.drive === 'accelerating';
@@ -12900,6 +13117,796 @@ setInterval(tick, 200);
 { const up = document.getElementById('unit-panel');
   if (up) new MutationObserver(() => document.body.classList.toggle('panel-open', up.style.display === 'flex' || up.style.display === 'block'))
     .observe(up, { attributes: true, attributeFilter: ['style'] }); }
+})();
+
+</script>
+<style>
+  /* ═══ UI6: command HUD, tool rail, top bar ═══ */
+  :root { --ui-bg: rgba(18,21,26,.93); --ui-bg2: #23272e; --ui-tile: #2a2e35; --ui-tile2: #20242a; --ui-line: rgba(255,255,255,.08); --ui-line2: rgba(255,255,255,.14);
+    --ui-text: #e8eaed; --ui-dim: #8e96a1; --ui-acc: #e5b440; --ui-ok: #5fc277; --ui-warn: #eba63c; --ui-bad: #ef5a50; --ui-blue: #4f8ff7; --ui-red: #f0564b;
+    --ui-font: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  body { font-family: var(--ui-font); }
+  .hud-card { background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.04);
+    backdrop-filter: blur(6px); color: var(--ui-text); font-family: var(--ui-font); }
+  .hud-h { display: flex; align-items: center; gap: 8px; font: 700 11px/1 var(--ui-font); letter-spacing: .22em; color: #c9cdd3; text-transform: uppercase; padding: 12px 14px 10px; }
+  .hud-h > b { width: 3px; height: 13px; border-radius: 2px; background: var(--ui-acc); }
+  .hud-h .hud-chips { margin-left: auto; display: flex; gap: 5px; letter-spacing: 0; text-transform: none; flex-wrap: wrap; justify-content: flex-end; }
+  .hud-chip { font: 600 10px/1 var(--ui-font); color: #cfd5dc; background: rgba(255,255,255,.06); border: 1px solid var(--ui-line); border-radius: 20px; padding: 4px 8px; white-space: nowrap; }
+  .hud-x { margin-left: auto; width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--ui-line); background: rgba(255,255,255,.04); color: var(--ui-dim); cursor: pointer; font-size: 12px; line-height: 1; }
+  .hud-x:hover { color: #fff; background: rgba(239,90,80,.25); border-color: rgba(239,90,80,.5); }
+  /* the old unit panel element becomes the docked command bar */
+  #unit-panel { position: fixed !important; left: 50% !important; right: auto !important; top: auto !important; bottom: 12px !important; transform: translateX(-50%);
+    width: auto !important; max-width: calc(100vw - 110px); max-height: none !important; background: none !important; border: none !important; box-shadow: none !important;
+    border-radius: 0 !important; flex-direction: row !important; align-items: flex-end; gap: 10px; font-family: var(--ui-font) !important; cursor: default !important; z-index: 1001; }
+  .hud-orders { width: max-content; max-width: min(620px, calc(100vw - 460px)); min-width: 300px; display: flex; flex-direction: column; }
+  .hud-grid { display: flex; flex-wrap: wrap; gap: 12px 10px; padding: 4px 14px 12px; }
+  .ord { position: relative; width: 60px; display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; border: none; padding: 0; cursor: pointer; color: var(--ui-text); font-family: var(--ui-font); }
+  .ord .ord-b { width: 56px; height: 50px; border-radius: 10px; display: grid; place-items: center; background: linear-gradient(180deg, var(--ui-tile), var(--ui-tile2));
+    border: 1px solid rgba(255,255,255,.07); box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 2px 6px rgba(0,0,0,.35); transition: background .12s, border-color .12s, transform .08s; }
+  .ord svg { width: 26px; height: 26px; fill: none; stroke: #e4e7eb; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .ord .ord-l { font: 500 10px/1.15 var(--ui-font); color: #c3c8cf; text-align: center; max-width: 64px; }
+  .ord .ord-k { position: absolute; top: -6px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #15171b; border: 1px solid rgba(229,180,64,.6);
+    color: var(--ui-acc); font: 700 9px/15px var(--ui-font); text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  .ord:hover:not([disabled]) .ord-b { background: linear-gradient(180deg, #353a43, #282c33); border-color: rgba(255,255,255,.2); }
+  .ord:active:not([disabled]) .ord-b, .ord.flash .ord-b { transform: scale(.94); }
+  .ord.atk svg { stroke: #ff8f86; } .ord.atk .ord-b { border-color: rgba(240,86,75,.25); }
+  .ord.sup svg { stroke: #ffb36b; } .ord.sup .ord-b { border-color: rgba(235,166,60,.25); }
+  .ord.on .ord-b { background: linear-gradient(180deg, rgba(229,180,64,.3), rgba(229,180,64,.14)); border-color: rgba(229,180,64,.7); }
+  .ord.on svg { stroke: #ffd979; }
+  .ord.danger svg { stroke: #ef8079; }
+  .ord[disabled] { cursor: default; opacity: .32; }
+  .hud-tip { border-top: 1px solid var(--ui-line); padding: 9px 14px 11px; font: 400 11.5px/1.4 var(--ui-font); color: var(--ui-dim); min-height: 36px; }
+  .hud-tip b { color: var(--ui-text); font-weight: 600; } .hud-tip kbd { font: 700 10px var(--ui-font); color: var(--ui-acc); border: 1px solid rgba(229,180,64,.5); border-radius: 4px; padding: 0 4px; margin-left: 6px; }
+  .hud-tip .pb-note { padding: 0; font-size: 11.5px; color: var(--ui-dim); }
+  .hud-right { display: flex; flex-direction: column; gap: 10px; align-items: stretch; width: 300px; }
+  .hud-unit { padding: 14px 14px 10px; }
+  .hu-top { display: flex; gap: 12px; align-items: flex-start; }
+  .hu-id { flex: 1; min-width: 0; }
+  .hu-name { font: 700 15px/1.2 var(--ui-font); color: #fff; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hu-role { font: 500 11px/1.3 var(--ui-font); color: var(--ui-dim); margin-top: 2px; }
+  .hu-state { display: inline-block; margin-top: 7px; font: 800 12px/1 var(--ui-font); letter-spacing: .14em; color: #fff; }
+  .hu-state.s-bad { color: #ff8a80; } .hu-state.s-warn { color: #ffc76b; } .hu-state.s-ok { color: #86e39d; }
+  .hu-cnt { display: flex; align-items: center; gap: 8px; margin-top: 8px; font: 600 12px/1 var(--ui-font); color: #d5d9de; }
+  .hu-flag { width: 22px; height: 15px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.5); overflow: hidden; display: block; }
+  .hu-port { width: 88px; height: 88px; flex: 0 0 88px; border-radius: 12px; background: radial-gradient(circle at 50% 35%, #3a414b, #1c2026 75%); border: 1px solid var(--ui-line); display: grid; place-items: center; overflow: hidden; }
+  .hu-port svg { width: 84px; height: 84px; }
+  .hu-x { position: absolute; top: 10px; right: 10px; }
+  .hud-unit { position: relative; }
+  .hu-bars { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+  .hu-bar { position: relative; height: 18px; border-radius: 5px; background: rgba(255,255,255,.06); overflow: hidden; }
+  .hu-bar > i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; transition: width .4s; }
+  .hu-bar > span { position: relative; display: flex; justify-content: space-between; padding: 0 8px; font: 700 10px/18px var(--ui-font); letter-spacing: .08em; color: #f4f5f6; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
+  .hu-bar > span em { font-style: normal; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+  .b-str > i { background: linear-gradient(90deg, #3f9a55, #5fc277); } .b-ammo > i { background: linear-gradient(90deg, #a8822a, #d6aa3c); }
+  .b-batt > i { background: linear-gradient(90deg, #2f73b8, #4f9be6); } .b-fort > i { background: linear-gradient(90deg, #7b6040, #a7835a); }
+  .b-ok > i { background: linear-gradient(90deg, #3f9a55, #5fc277); } .b-warn > i { background: linear-gradient(90deg, #b9782a, #eba63c); } .b-bad > i { background: linear-gradient(90deg, #a83a33, #ef5a50); }
+  .hu-foot { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--ui-line); }
+  .hu-ft { position: relative; width: 32px; height: 28px; border-radius: 7px; border: 1px solid transparent; background: none; cursor: pointer; display: grid; place-items: center; color: var(--ui-dim); }
+  .hu-ft svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .hu-ft:hover { color: #fff; background: rgba(255,255,255,.06); }
+  .hu-ft.on { color: var(--ui-acc); border-color: rgba(229,180,64,.45); background: rgba(229,180,64,.1); }
+  .hu-ft sup { position: absolute; top: -3px; right: -3px; font: 700 8px/12px var(--ui-font); min-width: 12px; height: 12px; border-radius: 6px; background: #3a4048; color: #dfe3e8; padding: 0 2px; }
+  .hud-sheet { max-height: 46vh; display: flex; flex-direction: column; }
+  .hud-sheet .pc { padding: 2px 14px 14px; overflow-y: auto; flex: 1; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.12) transparent; }
+  .hud-sheet .psec { color: var(--ui-acc); letter-spacing: .14em; font: 700 9.5px var(--ui-font); margin: 12px 0 6px; }
+  .hud-sheet .pb-note, .hud-sheet .cond-desc, .hud-sheet .log-msg { font-family: var(--ui-font); }
+  .hud-sheet .pb { font-family: var(--ui-font); }
+  .hud-sheet .sol-row { font-family: var(--ui-font); background: rgba(255,255,255,.04); border-color: var(--ui-line); }
+  .hud-sheet .pmove { background: rgba(255,255,255,.04); border-color: var(--ui-line); }
+  .hud-sheet .cond-card { border-color: var(--ui-line); }
+  .hud-intel .pb-note { font-family: var(--ui-font); font-size: 11.5px; }
+  /* status line sits above the command bar */
+  #status { font-family: var(--ui-font) !important; background: var(--ui-bg) !important; border: 1px solid var(--ui-line) !important; color: #d7dbe0 !important; border-radius: 10px !important;
+    box-shadow: 0 6px 18px rgba(0,0,0,.4); bottom: calc(var(--hud-h, 0px) + 22px) !important; font-size: 12px !important; letter-spacing: .01em !important; }
+  /* top bar: identity + casualties (left), weather + clock (right) */
+  #ui-top-l, #ui-top-r { position: fixed; top: 10px; z-index: 9000; display: flex; gap: 8px; align-items: stretch; pointer-events: none; }
+  #ui-top-l { left: 10px; } #ui-top-r { right: 10px; }
+  #ui-top-l > *, #ui-top-r > * { pointer-events: auto; }
+  .ui-pill { display: flex; align-items: center; gap: 8px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 10px; padding: 7px 12px; color: var(--ui-text);
+    font: 600 12px/1 var(--ui-font); box-shadow: 0 6px 18px rgba(0,0,0,.35); white-space: nowrap; }
+  .ui-brand { gap: 9px; letter-spacing: .2em; font-weight: 800; font-size: 11px; }
+  .ui-brand svg { width: 18px; height: 18px; }
+  .ui-brand small { font-weight: 500; letter-spacing: .04em; color: var(--ui-dim); font-size: 11px; }
+  #ui-side { display: none; } #ui-side.show { display: flex; }
+  #ui-side svg { width: 20px; height: 14px; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+  #cas-box { position: static !important; display: flex; align-items: center; gap: 10px; background: var(--ui-bg) !important; border: 1px solid var(--ui-line) !important; border-radius: 10px !important;
+    padding: 7px 12px !important; font: 600 12px/1 var(--ui-font) !important; min-width: 0 !important; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+  #cas-box .cas-title { margin: 0 !important; font: 700 10px/1 var(--ui-font) !important; letter-spacing: .16em !important; color: var(--ui-dim) !important; }
+  #cas-box .cas-own { color: #ff8a80 !important; } #cas-box .cas-enemy { color: #ffc76b !important; }
+  body.panel-open #cas-box { left: auto !important; }
+  #weather-widget, #clock-widget { position: static !important; background: var(--ui-bg) !important; border: 1px solid var(--ui-line) !important; border-radius: 10px !important;
+    padding: 7px 12px !important; font: 600 12px/1 var(--ui-font) !important; color: var(--ui-text) !important; box-shadow: 0 6px 18px rgba(0,0,0,.35); display: flex; align-items: center; }
+  #clock-widget { font-variant-numeric: tabular-nums; }
+  /* right-hand tool rail */
+  #toolbar { top: 50% !important; bottom: auto !important; right: 10px !important; transform: translateY(-50%); flex-direction: column; gap: 2px !important; padding: 5px !important;
+    background: var(--ui-bg) !important; border: 1px solid var(--ui-line) !important; border-radius: 14px !important; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+  #toolbar > div { display: block !important; }
+  .tb-btn { position: relative; width: 36px; height: 36px; padding: 0 !important; display: grid !important; place-items: center; border-radius: 9px !important; background: transparent !important;
+    border: 1px solid transparent !important; color: #c9ced5 !important; font-family: var(--ui-font) !important; }
+  .tb-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .tb-btn .tb-l { position: absolute; bottom: 3px; right: 3px; font: 700 7px/1 var(--ui-font); color: var(--ui-dim); letter-spacing: .04em; }
+  .tb-btn:hover { background: rgba(255,255,255,.07) !important; color: #fff !important; }
+  .tb-btn.ruler-on, .tb-btn.active, .tb-btn.on { background: rgba(229,180,64,.14) !important; border-color: rgba(229,180,64,.5) !important; color: var(--ui-acc) !important; }
+  .tb-btn::after { content: attr(data-tip); position: absolute; right: calc(100% + 12px); top: 50%; transform: translateY(-50%); background: #0f1114; border: 1px solid var(--ui-line2);
+    color: #e8eaed; font: 500 11.5px/1 var(--ui-font); padding: 7px 10px; border-radius: 7px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s .25s; }
+  .tb-btn:hover::after { opacity: 1; }
+  .tb-sep { height: 1px; margin: 3px 6px; background: var(--ui-line); }
+  #elev-dropdown, #fort-dropdown { bottom: auto !important; top: 0 !important; left: auto !important; right: calc(100% + 12px) !important; margin: 0 !important;
+    background: var(--ui-bg) !important; border: 1px solid var(--ui-line2) !important; border-radius: 10px !important; font-family: var(--ui-font) !important; }
+  .elev-dd-item { font-family: var(--ui-font); }
+  .elev-dd-item.active { color: var(--ui-acc) !important; }
+  #search-bar, #annotate-toolbar, #dep-picker { right: 66px !important; bottom: auto !important; top: 64px !important; background: var(--ui-bg) !important; border-color: var(--ui-line2) !important; font-family: var(--ui-font); }
+  #search-input { font-family: var(--ui-font) !important; }
+  #hzPanel { right: 66px !important; top: 64px !important; background: var(--ui-bg) !important; border-color: var(--ui-line2) !important; font-family: var(--ui-font); }
+  #team-log-panel { background: var(--ui-bg) !important; border-color: var(--ui-line2) !important; border-radius: 14px !important; font-family: var(--ui-font); top: 64px; bottom: auto !important; }
+  .leaflet-control-zoom { border: 1px solid var(--ui-line) !important; border-radius: 10px !important; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,.35) !important; }
+  .leaflet-control-zoom a { background: var(--ui-bg) !important; color: #dfe3e8 !important; border-bottom-color: var(--ui-line) !important; width: 34px !important; height: 34px !important; line-height: 34px !important; }
+  .leaflet-control-zoom a:hover { background: #2a2f37 !important; }
+  .leaflet-bottom.leaflet-left .leaflet-control-zoom { margin-bottom: 30px; margin-left: 12px; }
+  /* toasts */
+  #toast-area { top: 58px !important; }
+  .toast { font-family: var(--ui-font) !important; background: var(--ui-bg) !important; border-radius: 10px !important; box-shadow: 0 8px 22px rgba(0,0,0,.45); letter-spacing: .01em !important; }
+  #version-badge { font-family: var(--ui-font) !important; color: rgba(220,225,232,.45) !important; bottom: 8px !important; left: 10px !important; }
+  /* login */
+  #login { background: radial-gradient(ellipse at 50% 30%, #222a33 0%, #11151a 70%) !important; }
+  #login::before { content: ''; position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.025) 1px, transparent 1px); background-size: 48px 48px; pointer-events: none; }
+  #login-box { position: relative; width: 340px !important; padding: 30px 28px 24px; background: var(--ui-bg); border: 1px solid var(--ui-line2); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.6); gap: 12px !important; }
+  #login-title { font: 800 15px/1 var(--ui-font) !important; letter-spacing: .32em !important; color: #fff !important; display: flex; align-items: center; gap: 10px; }
+  #login-title::before { content: ''; width: 4px; height: 16px; border-radius: 2px; background: var(--ui-acc); }
+  #login-sub { font: 400 12px/1.4 var(--ui-font); color: var(--ui-dim); margin: -2px 0 8px; text-align: center; }
+  #login-input { font-family: var(--ui-font) !important; background: #0f1215 !important; border: 1px solid var(--ui-line2) !important; border-radius: 9px !important; padding: 12px 14px !important; }
+  #login-input:focus { border-color: rgba(229,180,64,.6) !important; box-shadow: 0 0 0 3px rgba(229,180,64,.12); }
+  #login-btn { font: 700 12px/1 var(--ui-font) !important; letter-spacing: .2em !important; padding: 12px !important; border-radius: 9px !important; background: var(--ui-acc) !important; color: #17140a !important; border: none !important; }
+  #login-btn:hover { filter: brightness(1.08); }
+  /* line-of-sight shading */
+  .los-canvas { position: absolute; left: 0; top: 0; pointer-events: none; mix-blend-mode: screen; opacity: .2; transition: opacity .15s; }
+  .los-hide .los-canvas { opacity: 0 !important; }
+  /* squads on the move: one thin route per soldier */
+  .route-fan { stroke-dasharray: 1 0; }
+  .u-form.fall-in .u-f { transition: left .6s ease, top .6s ease; }
+
+</style>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════════
+// UI6 — per-soldier routes, squads that don't jump when a soldier leaves, fortification
+// graphics, line-of-sight shading and the command HUD (orders bar + unit card).
+// ═══════════════════════════════════════════════════════════════════════════════
+(() => {
+const D2R = Math.PI / 180, MLAT = 111320;
+const llAdd = (p, dn, de) => [p[0] + dn / MLAT, p[1] + de / (MLAT * Math.cos(p[0] * D2R))];
+
+// ═══ squads: figure positions ═══
+// Figures sit at formation slots (units of --sp = 2.6 m), rotated with the unit's heading like the CSS does.
+const FIG_SP = 2.6;
+const figCount = m => Math.max(1, Math.min(8, m._count || 1));
+function figOffsets(m) { const n = figCount(m); return m._figOff && m._figOff.length === n ? m._figOff : _FORM[n]; }
+function figWorld(off, hdgDeg, s = FIG_SP) {                    // → [north, east] metres
+  const h = hdgDeg * D2R, x = off[0] * s, y = off[1] * s;
+  return [-(x * Math.sin(h) + y * Math.cos(h)), x * Math.cos(h) - y * Math.sin(h)];
+}
+function applyFigOff(m) {
+  if (!m._figOff) return;
+  const figs = m.getElement?.()?.querySelectorAll('.u-form > .u-f'); if (!figs) return;
+  if (m._role !== 'infantry' || figs.length !== m._figOff.length) { m._figOff = null; return; }   // the squad changed: back to drill formation
+  figs.forEach((f, i) => { f.style.setProperty('--x', m._figOff[i][0].toFixed(3)); f.style.setProperty('--y', m._figOff[i][1].toFixed(3)); });
+}
+function fallIn(m) {                                            // leaves the spots it held and forms up again
+  m._figOff = null;
+  const form = m.getElement?.()?.querySelector('.u-form'), figs = form?.querySelectorAll(':scope > .u-f'); if (!figs) return;
+  const F = _FORM[figs.length]; if (!F) return;
+  form.classList.add('fall-in'); setTimeout(() => form.classList.remove('fall-in'), 700);
+  figs.forEach((f, i) => { f.style.setProperty('--x', F[i][0]); f.style.setProperty('--y', F[i][1]); });
+}
+{ const base = _restoreUnitDom; _restoreUnitDom = function (m) { base(m); applyFigOff(m); }; }
+// A soldier picked out of a squad steps off from where he stands; the rest of the squad stays exactly put.
+{ const base = detachSoldiers;
+  detachSoldiers = function (m, ids) {
+    const al = aliveSoldiers(m);
+    if (m._role !== 'infantry' || al.length > 8 || al.length < 2) return base.apply(this, arguments);
+    const offs = figOffsets(m).map(o => [...o]), h = m._cssH ?? m._heading ?? m._idleHdg ?? 0, p0 = markerPos(m);
+    const go = [], stay = [];
+    al.forEach((s, i) => (ids.has(s.id) ? go : stay).push(i));
+    const nm = base.apply(this, arguments);
+    if (!nm || nm === m || !go.length) return nm;
+    const cx = go.reduce((t, i) => t + offs[i][0], 0) / go.length, cy = go.reduce((t, i) => t + offs[i][1], 0) / go.length;
+    const [dn, de] = figWorld([cx, cy], h);
+    nm.setLatLng(llAdd(p0, dn, de));
+    nm._cssH = m._cssH; nm._figOff = go.length > 1 ? go.map(i => [offs[i][0] - cx, offs[i][1] - cy]) : null;
+    m._figOff = stay.map(i => offs[i]);
+    applyUnitOrientation(nm); applyFigOff(m); applyFigOff(nm);
+    fbSyncUnit(nm);
+    return nm;
+  }; }
+
+// ═══ per-soldier route lines ═══
+// A squad on the move shows one thin line per soldier — each soldier keeps his place in the formation,
+// which turns with every leg of the route — instead of one line for the whole group.
+function fanOff(line) {
+  if (!line._fan) return;
+  for (const l of [line._fan, line._fanC, line._fanEnds]) l?.remove();
+  line._fan = line._fanC = line._fanEnds = null; line._fanKey = null;
+  fanMain(line, false);
+}
+function fanMain(line, on) {
+  if (line._path) line._path.style.strokeOpacity = on ? '0' : '';
+  for (const l of [line._casing, line._flow]) if (l?._path) l._path.style.display = on ? 'none' : '';
+}
+function fanSync(line, m) {
+  const want = line._map && line.options.opacity > 0 && m._role === 'infantry' && figCount(m) > 1 && _isOwn(m);
+  if (!want) { fanOff(line); return; }
+  const ll = line.getLatLngs(); if (ll.length < 2) return;
+  const s = Math.max(FIG_SP, 9 / _pxPerMetre()), hNow = m._cssH ?? m._heading ?? 0, offs = figOffsets(m);
+  const key = `${offs.length}|${s.toFixed(2)}|${Math.round(hNow)}|${ll.map(p => p.lat.toFixed(6) + ',' + p.lng.toFixed(6)).join(';')}`;
+  if (line._fanKey === key && line._fan) return;
+  line._fanKey = key;
+  const V = ll.map(p => [p.lat, p.lng]), parts = [], ends = [];
+  for (const off of offs) {
+    const pts = [], push = q => { const l = pts[pts.length - 1]; if (!l || Math.abs(l[0] - q[0]) + Math.abs(l[1] - q[1]) > 3e-7) pts.push(q); };
+    let [dn, de] = figWorld(off, hNow, s); push(llAdd(V[0], dn, de));
+    for (let k = 0; k < V.length - 1; k++) {
+      [dn, de] = figWorld(off, bearingDeg(V[k], V[k + 1]), s);
+      push(llAdd(V[k], dn, de)); push(llAdd(V[k + 1], dn, de));
+    }
+    parts.push(pts); ends.push(pts[pts.length - 1]);
+  }
+  if (!line._fan) {
+    const op = line.options.opacity;
+    line._fanC = L.polyline(parts, { color: '#1c1404', weight: 4.4, opacity: op * .5, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(line._map);
+    line._fan = L.polyline(parts, { color: ROUTE_COLOR, weight: 1.9, opacity: op, lineCap: 'round', lineJoin: 'round', interactive: false, className: 'route-fan' }).addTo(line._map);
+    line._fanEnds = L.layerGroup().addTo(line._map);
+    line.bringToFront?.();
+    fanMain(line, true);
+  } else { line._fanC.setLatLngs(parts); line._fan.setLatLngs(parts); }
+  line._fanEnds.clearLayers();
+  for (const e of ends) L.circleMarker(e, { radius: 2.7, color: '#2a1d05', weight: 1.2, fillColor: '#fff3c4', fillOpacity: 1, interactive: false }).addTo(line._fanEnds);
+}
+{ const P = RouteLine.prototype, rm = P.onRemove;
+  P.onRemove = function (map) { fanOff(this); return rm.call(this, map); }; }
+function setProne(u, v) {
+  if (!!u._prone === v) return;
+  u._prone = v; u.getElement()?.querySelector('.soldier-marker')?.classList.toggle('u-prone', v);
+  unitLog(u, v ? 'Went prone — using cover' : 'Up and moving'); fbSyncUnit(u);
+}
+setInterval(() => {
+  for (const [m, st] of movingMarkers) {
+    if (st?.line) fanSync(st.line, m);
+    if (m._figOff && _isOwn(m)) fallIn(m);
+    if (m._prone && _isOwn(m) && manualCtl?.unit !== m) setProne(m, false);   // a squad gets up to move
+  }
+}, 250);
+
+// ═══ fortification graphics: anti-tank ditches, dragon's teeth, barbed wire ═══
+// Drawn true to scale on ground tiles from z15. The coloured overview lines fade out as the graphics take over.
+map.createPane('gfxFort'); Object.assign(map.getPane('gfxFort').style, { zIndex: 256, pointerEvents: 'none' });
+const FG = { on: { ditches: true, teeth: true, wire: true }, lines: null };
+function fgPrep() {
+  if (FG.lines) return;
+  FG.lines = [];
+  const add = (type, segs) => { for (const s of segs) {
+    if (!s || s.length < 2) continue;
+    let s0 = 90, w0 = 180, n0 = -90, e0 = -180; const cum = [0];
+    for (let i = 0; i < s.length; i++) { const p = s[i]; s0 = Math.min(s0, p[0]); n0 = Math.max(n0, p[0]); w0 = Math.min(w0, p[1]); e0 = Math.max(e0, p[1]); if (i) cum.push(cum[i - 1] + segMeters(s[i - 1], p)); }
+    FG.lines.push({ type, pts: s, cum, bb: [s0 - .0002, w0 - .0003, n0 + .0002, e0 + .0003] }); } };
+  add('ditches', _DITCH_SEGS); add('teeth', _TEETH_SEGS); add('wire', _WIRE_SEGS);
+}
+const fgSoil = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'); let sd = 4242;
+  const r = () => { sd ^= sd << 13; sd ^= sd >>> 17; sd ^= sd << 5; return (sd >>> 0) / 4294967296; };
+  for (let i = 0; i < 900; i++) { g.fillStyle = r() < .5 ? `rgba(30,22,12,${.1 + r() * .2})` : `rgba(210,190,150,${.06 + r() * .12})`; g.fillRect(r() * 64, r() * 64, 1 + r() * 1.6, 1 + r() * 1.6); }
+  return c; })();
+let fgOff = null;
+function offsetLine(P, d) {                                     // polyline offset sideways by d px (left of travel)
+  const out = [];
+  for (let i = 0; i < P.length; i++) {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+    out.push([P[i][0] + dy / l * d, P[i][1] - dx / l * d]);
+  }
+  return out;
+}
+function strokeLine(g, P, w, col) { g.beginPath(); P.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.lineWidth = w; g.strokeStyle = col; g.stroke(); }
+function fgDitch(g, P, k, z, ox, oy) {
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  if (z < 16) { strokeLine(g, offsetLine(P, 4 * k), Math.max(1.4, 3.4 * k), 'rgba(140,118,82,.85)'); strokeLine(g, P, Math.max(1.6, 5 * k), 'rgba(52,40,26,.9)'); return; }
+  const soil = g.createPattern(fgSoil, 'repeat'); soil.setTransform(new DOMMatrix().translateSelf(-(ox % 64), -(oy % 64)));
+  // spoil bank on one side: piled earth, lit crest, shaded foot
+  const B = offsetLine(P, 4.4 * k);
+  strokeLine(g, offsetLine(B, .9 * k), 3.6 * k, 'rgba(30,24,14,.35)');
+  strokeLine(g, B, 3.4 * k, '#86704d'); strokeLine(g, B, 3.4 * k, soil);
+  strokeLine(g, offsetLine(B, -.9 * k), 1.1 * k, 'rgba(255,240,205,.18)');
+  // the cut: steep earth walls, dark bottom, the sun-side wall lit and the other in shadow
+  if (!fgOff) fgOff = document.createElement('canvas');
+  const c = fgOff, dpr = g.getTransform().a; if (c.width !== 256 * dpr) { c.width = c.height = 256 * dpr; }
+  const h = c.getContext('2d'); h.setTransform(dpr, 0, 0, dpr, 0, 0); h.clearRect(0, 0, 256, 256); h.lineCap = 'round'; h.lineJoin = 'round';
+  strokeLine(h, P, 5.6 * k, '#6a553a');
+  h.globalCompositeOperation = 'source-atop';
+  h.save(); h.translate(.9 * k, 1.1 * k); strokeLine(h, P, 4.4 * k, '#8e7653'); h.restore();       // wall facing the sun
+  h.save(); h.translate(-.7 * k, -.8 * k); strokeLine(h, P, 3.2 * k, 'rgba(22,16,9,.7)'); h.restore();  // wall in shadow
+  strokeLine(h, P, 1.3 * k, '#2b2218');                                                            // bottom (wet)
+  strokeLine(h, P, .45 * k, 'rgba(70,80,86,.45)');
+  h.fillStyle = soil; h.globalAlpha = .9; h.fillRect(0, 0, 256, 256); h.globalAlpha = 1;
+  h.globalCompositeOperation = 'source-over';
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(c, 0, 0); g.restore();
+  for (const s of [-2.8, 2.8]) strokeLine(g, offsetLine(P, s * k), Math.max(.6, .18 * k), 'rgba(28,20,10,.55)');   // cut edges
+}
+// walk a polyline at a fixed spacing (arc length from its start, so tiles agree) → cb(x, y, ux, uy, sMetres)
+function fgWalk(l, P, step, phase, cb, bounds) {
+  const C = l.cum;
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1];
+    if (Math.max(a[0], b[0]) < bounds[0] || Math.min(a[0], b[0]) > bounds[2] || Math.max(a[1], b[1]) < bounds[1] || Math.min(a[1], b[1]) > bounds[3]) continue;
+    const L0 = C[i], L1 = C[i + 1], seg = L1 - L0; if (seg <= 0) continue;
+    const dx = b[0] - a[0], dy = b[1] - a[1], pl = Math.hypot(dx, dy) || 1, ux = dx / pl, uy = dy / pl;
+    for (let s = Math.ceil((L0 - phase) / step) * step + phase; s < L1; s += step) { const t = (s - L0) / seg; cb(a[0] + dx * t, a[1] + dy * t, ux, uy, s); }
+  }
+}
+function fgTeeth(g, l, P, k, z) {
+  const bp = 1.25 * k, B = [-30, -30, 286, 286];
+  const rows = [-2.1, 0, 2.1];
+  if (bp < 2.6) {                                                  // zoomed out: rows of grey dots
+    g.fillStyle = 'rgba(196,192,178,.9)';
+    for (const [ri, off] of rows.entries()) fgWalk(l, P, 2.2, ri === 1 ? 1.1 : 0, (x, y, ux, uy) => { const px = x - uy * off * k, py = y + ux * off * k; g.fillRect(px - .9, py - .9, 1.8, 1.8); }, B);
+    return;
+  }
+  const items = [];
+  for (const [ri, off] of rows.entries()) fgWalk(l, P, 2.2, ri === 1 ? 1.1 : 0, (x, y, ux, uy, s) => items.push([x - uy * off * k, y + ux * off * k, ux, uy, s * 7 + ri]), B);
+  const shL = 1.05 * k;                                            // ~1 m tall, sun at ~45°
+  g.fillStyle = 'rgba(16,18,10,.42)';
+  for (const [x, y, ux, uy] of items) {                            // shadows first
+    const a = bp / 2, C4 = [[x + (ux - uy) * a, y + (uy + ux) * a], [x + (ux + uy) * a, y + (uy - ux) * a], [x + (-ux + uy) * a, y + (-uy - ux) * a], [x + (-ux - uy) * a, y + (-uy + ux) * a]];
+    const S = [x + shL * .62, y + shL * .82];
+    g.beginPath(); g.moveTo(C4[0][0], C4[0][1]); for (const c of C4) g.lineTo(c[0], c[1]); g.closePath(); g.fill();
+    for (let i = 0; i < 4; i++) { const p = C4[i], q = C4[(i + 1) % 4]; g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.lineTo(S[0], S[1]); g.closePath(); g.fill(); }
+  }
+  for (const [x, y, ux, uy, sd] of items) {                        // four faces of each pyramid, lit from the north-west
+    const a = bp / 2, C4 = [[x + (ux - uy) * a, y + (uy + ux) * a], [x + (ux + uy) * a, y + (uy - ux) * a], [x + (-ux + uy) * a, y + (-uy - ux) * a], [x + (-ux - uy) * a, y + (-uy + ux) * a]];
+    const v = .9 + rvHash(sd | 0, 77) * .18;
+    for (let i = 0; i < 4; i++) {
+      const p = C4[i], q = C4[(i + 1) % 4], mx = (p[0] + q[0]) / 2 - x, my = (p[1] + q[1]) / 2 - y, ml = Math.hypot(mx, my) || 1, lit = -(mx + my) / ml * .7071;
+      const f = (.7 + .3 * lit) * v;
+      g.fillStyle = `rgb(${186 * f | 0},${182 * f | 0},${168 * f | 0})`;
+      g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.lineTo(x, y); g.closePath(); g.fill();
+    }
+    if (bp > 6) { g.lineWidth = .6; g.strokeStyle = 'rgba(40,40,32,.45)'; g.beginPath(); g.moveTo(C4[0][0], C4[0][1]); for (const c of C4) g.lineTo(c[0], c[1]); g.closePath(); g.stroke(); }
+  }
+}
+function fgWire(g, l, P, k, z) {
+  const B = [-20, -20, 276, 276];
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  if (k < 2.2) { strokeLine(g, P, Math.max(1, 1.6 * k), 'rgba(40,40,36,.35)'); g.setLineDash([2, 2]); strokeLine(g, P, Math.max(.8, .7 * k), 'rgba(185,188,182,.85)'); g.setLineDash([]); return; }
+  const coils = [[-.55, 0], [.55, 0], [0, 1]], pitch = .42, rA = .46 * k, rB = .5 * k, wire = Math.max(.55, .045 * k);
+  // shadows of the coils (the top coil throws its shadow further)
+  for (const [off, top] of coils) {
+    const sx = (top ? 1.1 : .55) * k * .62, sy = (top ? 1.1 : .55) * k * .82;
+    g.beginPath(); fgWalk(l, P, pitch, top ? pitch / 2 : 0, (x, y, ux, uy) => { const px = x - uy * off * k + sx, py = y + ux * off * k + sy; g.moveTo(px + rA, py); g.ellipse(px, py, rA, rB, Math.atan2(uy, ux), 0, Math.PI * 2); }, B);
+    g.lineWidth = wire * 1.4; g.strokeStyle = 'rgba(12,14,8,.32)'; g.stroke();
+  }
+  // pickets every 3.5 m with their shadows
+  fgWalk(l, P, 3.5, 0, (x, y) => { g.lineWidth = Math.max(.8, .07 * k); g.strokeStyle = 'rgba(12,14,8,.45)'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + 1.2 * k * .62, y + 1.2 * k * .82); g.stroke();
+    g.fillStyle = '#3d3a30'; g.fillRect(x - .06 * k, y - .06 * k, Math.max(1.4, .12 * k), Math.max(1.4, .12 * k)); }, B);
+  for (const [off, top] of coils) {
+    g.beginPath(); fgWalk(l, P, pitch, top ? pitch / 2 : 0, (x, y, ux, uy) => { const px = x - uy * off * k - (top ? .15 * k : 0), py = y + ux * off * k - (top ? .2 * k : 0); g.moveTo(px + rA, py); g.ellipse(px, py, rA, rB, Math.atan2(uy, ux), 0, Math.PI * 2); }, B);
+    g.lineWidth = wire * 1.6; g.strokeStyle = 'rgba(40,42,40,.6)'; g.stroke();
+    g.lineWidth = wire; g.strokeStyle = top ? 'rgba(206,208,204,.95)' : 'rgba(170,173,168,.9)'; g.stroke();
+  }
+}
+function fgDrawTile(g, co) {
+  fgPrep();
+  const z = co.z, W = 256 * 2 ** z, ox = co.x * 256, oy = co.y * 256, M = 48;
+  const n = rvLat(oy - M, W), s = rvLat(oy + 256 + M, W), w = rvLng(ox - M, W), e = rvLng(ox + 256 + M, W);
+  const lines = FG.lines.filter(l => FG.on[l.type] && l.bb[0] <= n && l.bb[2] >= s && l.bb[1] <= e && l.bb[3] >= w);
+  if (!lines.length) return;
+  const k = W / (40075016.686 * Math.cos((n + s) / 2 * D2R));    // px per metre
+  const proj = l => l.pts.map(p => [rvX(p[1], W) - ox, rvY(p[0], W) - oy]);
+  for (const l of lines) if (l.type === 'ditches') fgDitch(g, proj(l), k, z, ox, oy);
+  for (const l of lines) if (l.type === 'teeth') fgTeeth(g, l, proj(l), k, z);
+  for (const l of lines) if (l.type === 'wire') fgWire(g, l, proj(l), k, z);
+}
+const FortLayer = L.GridLayer.extend({
+  createTile(coords) {
+    const c = document.createElement('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
+    c.width = c.height = 256 * dpr; c.style.width = c.style.height = '256px';
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    try { fgDrawTile(g, coords); } catch (err) { console.warn('fort tile', err); }
+    return c;
+  },
+});
+FG.layer = new FortLayer({ pane: 'gfxFort', minZoom: 15, maxZoom: 22, updateWhenZooming: false, keepBuffer: 2 }).addTo(map);
+function fgLines() { const z = map.getZoom(); for (const p of ['fortDitchPane', 'fortTeethPane', 'fortWirePane']) map.getPane(p).style.opacity = z >= 17 ? '0' : z >= 16 ? '.45' : ''; }
+map.on('zoomend', fgLines); fgLines();
+{ const base = setFortVisible; setFortVisible = function (key, vis) { base.apply(this, arguments); if (key in FG.on) { FG.on[key] = !!vis; FG.layer.redraw(); } }; }
+{ const base = setAllFortVisible; setAllFortVisible = function (vis) { base.apply(this, arguments); for (const k in FG.on) FG.on[k] = !!vis; FG.layer.redraw(); }; }
+GFX.forts = FG;
+
+// ═══ line of sight: a brighter wash over the ground each own unit can see ═══
+// Rays out to the unit's sight range stop at the first building wall and after ~22 m of woods.
+const LOS = { on: localStorage.getItem('los_on') !== '0', vs: new Map(), busy: false };
+map.createPane('losPane'); Object.assign(map.getPane('losPane').style, { zIndex: 380, pointerEvents: 'none' });
+LOS.cv = L.DomUtil.create('canvas', 'los-canvas', map.getPane('losPane'));
+function losObstacles(o, R) {
+  const kx = MLAT * Math.cos(o[0] * D2R), dLat = R / MLAT, dLng = R / kx, s = o[0] - dLat, n = o[0] + dLat, w = o[1] - dLng, e = o[1] + dLng;
+  const E = [];
+  const ring = (rg, type) => { for (let i = 0, j = rg.length - 1; i < rg.length; j = i++) E.push((rg[j][1] - o[1]) * kx, (rg[j][0] - o[0]) * MLAT, (rg[i][1] - o[1]) * kx, (rg[i][0] - o[0]) * MLAT, type); };
+  if (!_urbanLosGrid) { _urbanLosGrid = new SpatialGrid(); for (const rg of _URBAN_POLYS) _urbanLosGrid.add(rg, _bboxOf(rg)); }
+  for (const rg of _urbanLosGrid.inBox(s, w, n, e)) ring(rg, 0);
+  if (_houseGrid) for (const hs of _houseGrid.inBox(s, w, n, e)) ring(hs.ring, 0);
+  if (_terrainGrid) for (const p of _terrainGrid.inBox(s, w, n, e)) if (!p.urban) ring(p.ring, 1);
+  return E;
+}
+function viewshed(m) {
+  const o = markerPos(m), R = Math.max(20, Math.min(1600, unitRangeM(m) || 400)), NR = R > 900 ? 720 : R > 420 ? 540 : 360, step = 2 * Math.PI / NR;
+  const E = losObstacles(o, R), bins = Array.from({ length: NR }, () => []);
+  for (let i = 0; i < E.length; i += 5) {
+    const x0 = E[i], y0 = E[i + 1], x1 = E[i + 2], y1 = E[i + 3], dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy;
+    let t = L2 ? -(x0 * dx + y0 * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const cx = x0 + dx * t, cy = y0 + dy * t; if (cx * cx + cy * cy > R * R) continue;
+    const a0 = Math.atan2(x0, y0); let da = Math.atan2(x1, y1) - a0; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
+    const lo = da >= 0 ? a0 : a0 + da, b0 = Math.floor((((lo % 6.283185307) + 6.283185307) % 6.283185307) / step), nb = Math.ceil(Math.abs(da) / step) + 1;
+    for (let b = 0; b <= nb; b++) bins[(b0 + b) % NR].push(i);
+  }
+  const FD = 22, startIn = terrainAt(o) === 'forest', pts = new Float32Array(NR * 2), hits = [];
+  for (let r = 0; r < NR; r++) {
+    const a = (r + .5) * step, ux = Math.sin(a), uy = Math.cos(a);
+    let d = R; hits.length = 0;
+    for (const i of bins[r]) {
+      const x0 = E[i], y0 = E[i + 1], ex = E[i + 2] - x0, ey = E[i + 3] - y0, den = ux * ey - uy * ex; if (den > -1e-9 && den < 1e-9) continue;
+      const t = (x0 * ey - y0 * ex) / den, u = (x0 * uy - y0 * ux) / den;
+      if (u < 0 || u > 1 || t <= 0 || t > R) continue;
+      if (E[i + 4] === 0) { if (t > 2.5 && t < d) d = t; } else hits.push(t);
+    }
+    if (hits.length || startIn) {
+      hits.sort((p, q) => p - q);
+      let inside = startIn, last = 0, depth = 0;
+      for (let h = 0; h <= hits.length; h++) {
+        const t = h < hits.length ? Math.min(hits[h], d) : d;
+        if (inside) { if (depth + (t - last) > FD) { d = last + (FD - depth); break; } depth += t - last; }
+        if (t >= d) break;
+        last = t; inside = !inside;
+      }
+    }
+    pts[r * 2] = ux * d; pts[r * 2 + 1] = uy * d;
+  }
+  return { lat: o[0], lng: o[1], R, pts };
+}
+const losUnits = () => allMarkers.filter(m => !m._removed && m._side === userSide && m.getElement() && !(manualCtl?.unit === m && (manualCtl.kind === 'mavic' || manualCtl.kind === 'fpv')));
+const losKey = m => { const p = markerPos(m); return `${p[0].toFixed(5)},${p[1].toFixed(5)}|${Math.round(unitRangeM(m) || 0)}`; };
+function losWork() {
+  if (!LOS.on || !userSide || LOS.busy) return;
+  const t0 = performance.now(), live = new Set(); let changed = false;
+  for (const m of losUnits()) {
+    live.add(m);
+    const k = losKey(m), v = LOS.vs.get(m);
+    if (v && v.key === k) continue;
+    if (performance.now() - t0 > 14) continue;
+    try { const s = viewshed(m); s.key = k; LOS.vs.set(m, s); changed = true; } catch (e) { console.warn('viewshed', e); LOS.vs.set(m, { key: k, pts: new Float32Array(0) }); }
+  }
+  for (const m of [...LOS.vs.keys()]) if (!live.has(m)) { LOS.vs.delete(m); changed = true; }
+  if (changed) losDraw();
+}
+function losDraw() {
+  const cv = LOS.cv, size = map.getSize(), pad = Math.round(Math.max(size.x, size.y) * .3), W = size.x + pad * 2, H = size.y + pad * 2;
+  if (!LOS.on) { cv.width = cv.height = 0; return; }
+  const dpr = 1;
+  if (cv.width !== W) cv.width = W; if (cv.height !== H) cv.height = H;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  L.DomUtil.setPosition(cv, map.containerPointToLayerPoint([-pad, -pad]));
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  g.fillStyle = '#fff'; g.filter = 'blur(1.5px)';
+  const z = map.getZoom(), b = map.getBounds().pad(.6);
+  for (const v of LOS.vs.values()) {
+    if (!v.pts?.length || !b.contains([v.lat, v.lng])) continue;
+    const c = map.latLngToContainerPoint([v.lat, v.lng]), k = 256 * 2 ** z / (40075016.686 * Math.cos(v.lat * D2R));
+    g.beginPath();
+    for (let i = 0; i < v.pts.length; i += 2) { const x = c.x + pad + v.pts[i] * k, y = c.y + pad - v.pts[i + 1] * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.closePath(); g.fill();
+  }
+  g.filter = 'none'; g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff3d2'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
+}
+map.on('moveend zoomend resize', () => { if (LOS.on) losDraw(); });
+map.on('zoomstart', () => map.getContainer().classList.add('los-hide'));
+map.on('zoomend', () => setTimeout(() => map.getContainer().classList.remove('los-hide'), 60));
+setInterval(losWork, 300);
+function losToggle(v) {
+  LOS.on = v ?? !LOS.on; localStorage.setItem('los_on', LOS.on ? '1' : '0');
+  document.getElementById('los-btn')?.classList.toggle('on', LOS.on);
+  if (!LOS.on) LOS.vs.clear(); losDraw(); losWork();
+}
+window.losToggle = losToggle;
+LOS.viewshed = viewshed;
+GFX.los = LOS;
+
+// ═══ icons ═══
+const IC = {
+  joy: '<rect x="3" y="8" width="18" height="10" rx="5"/><path d="M8 11v4M6 13h4"/><circle cx="15.5" cy="12" r=".9"/><circle cx="17.5" cy="14.5" r=".9"/>',
+  attack: '<circle cx="12" cy="12" r="7"/><path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5"/><circle cx="12" cy="12" r="1.2"/>',
+  suppress: '<path d="M3 12h5M3 7.5l5 2M3 16.5l5-2"/><path d="M12 6.5h9M12 12h9M12 17.5h9" stroke-dasharray="2.2 2.6"/>',
+  cease: '<circle cx="12" cy="12" r="9"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/>',
+  hold: '<path d="M8 13V6.8a1.5 1.5 0 013 0V12M11 11.5V4.8a1.5 1.5 0 013 0V12M14 11.5V6a1.5 1.5 0 013 0v7.5c0 4-2.6 7-6.2 7-2.6 0-4-1.3-5.4-3.5L3.9 13.6a1.5 1.5 0 012.5-1.6L8 14"/>',
+  prone: '<circle cx="5.5" cy="12.5" r="2"/><path d="M8.5 13.5h7.5l3.5-2.5M11 13.5l1.5 3h6"/><path d="M2 19h20"/>',
+  dig: '<path d="M19.5 4.5l-8.5 8.5"/><path d="M17.5 2.5l4 4"/><path d="M11.5 12.5l-2-2-5 5c-1.2 1.2-1.2 3 0 4.1 1.2 1.2 3 1.2 4.1 0l5-5z"/>',
+  regroup: '<circle cx="12" cy="12" r="2.2"/><path d="M3.5 3.5l5 5M8.5 4.8v3.7H4.8M20.5 3.5l-5 5M15.5 4.8v3.7h3.7M3.5 20.5l5-5M8.5 19.2v-3.7H4.8M20.5 20.5l-5-5M15.5 19.2v-3.7h3.7"/>',
+  overwatch: '<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/>',
+  recon: '<circle cx="7" cy="15" r="3.6"/><circle cx="17" cy="15" r="3.6"/><path d="M5 11.6L7 5h3l.5 7M19 11.6L17 5h-3l-.5 7M10.5 14.5h3"/>',
+  route: '<path d="M4 19c4.5 0 3.5-7 8-7s3.5-6 8-6"/><circle cx="4" cy="19" r="1.6"/><circle cx="20" cy="6" r="1.6"/>',
+  stop: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  close: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  merge: '<path d="M6 3v5a6 6 0 006 6 6 6 0 006-6V3"/><path d="M12 14v7M9 18l3 3 3-3"/>',
+  board: '<rect x="3" y="12" width="18" height="7" rx="2"/><path d="M12 3v9M8.5 8.5L12 12l3.5-3.5"/>',
+  dismount: '<rect x="3" y="12" width="18" height="7" rx="2"/><path d="M12 12V3M8.5 6.5L12 3l3.5 3.5"/>',
+  aim: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/>',
+  burst: '<path d="M5 20v-9l2-4.5L9 11v9zM11 20v-9l2-4.5 2 4.5v9zM17 20v-9l2-4.5 2 4.5v9z"/>',
+  ap: '<path d="M9.5 21V9.5L12 3l2.5 6.5V21z"/><path d="M9.5 17h5M7.5 21h9"/>',
+  he: '<path d="M8.5 21v-10c0-4.4 1.6-8 3.5-8s3.5 3.6 3.5 8v10z"/><path d="M8.5 14.5h7M8.5 17h7"/>',
+  mission: '<path d="M3 20c2.2-9 8-13.5 14.5-13.5"/><path d="M14.5 3.5l3 3-3 3"/><circle cx="18" cy="18" r="3"/><path d="M18 13.5v1.5M18 21v1.5M13.5 18h1.5M21 18h1.5"/>',
+  fpv: '<circle cx="6" cy="6" r="2.6"/><circle cx="18" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><circle cx="18" cy="18" r="2.6"/><path d="M8 8l8 8M16 8l-8 8"/><path d="M13.5 3l-2 4h3l-2 4"/>',
+  drone: '<circle cx="6" cy="6" r="2.6"/><circle cx="18" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><circle cx="18" cy="18" r="2.6"/><path d="M8 8l8 8M16 8l-8 8"/><rect x="10" y="10" width="4" height="4" rx="1"/>',
+  patrol: '<path d="M4.5 12a7.5 7.5 0 0113-5.2M19.5 12a7.5 7.5 0 01-13 5.2"/><path d="M18 3v4.2h-4.2M6 21v-4.2h4.2"/>',
+  repeat: '<path d="M4 9a8 8 0 0113.5-3.3L20 8M20 15a8 8 0 01-13.5 3.3L4 16"/><path d="M20 3.5V8h-4.5M4 20.5V16h4.5"/>',
+  zone: '<path d="M4 7.5l8-4.5 8 5-2 11-10 2z" stroke-dasharray="3 2.2"/><circle cx="12" cy="11.5" r="1.4"/>',
+  crate: '<path d="M3 8l9-5 9 5v8.5l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v8.5"/>',
+  battery: '<rect x="2.5" y="7" width="17" height="10" rx="2"/><path d="M21.5 10.5v3M6 10v4M9.5 10v4M13 10v4"/>',
+  bolt: '<path d="M13 2.5L4.5 14h7l-1 7.5L19 10h-7z"/>',
+  antenna: '<path d="M12 10v11M8 21h8"/><circle cx="12" cy="8" r="2"/><path d="M7.6 3.6a6.5 6.5 0 000 8.8M16.4 3.6a6.5 6.5 0 010 8.8"/>',
+  wrench: '<path d="M14.5 6.5a4 4 0 015.2 5.2l-1.7-1.7-2.3 2.3 1.7 1.7a4 4 0 01-5.2-5.2L5.5 19.5 4.5 18.5z"/>',
+  horizon: '<path d="M2 19l6.5-8.5 4 5 3-3.5 6.5 7z"/><circle cx="17" cy="6" r="2.2"/>',
+  bda: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M8 10.5h5M10.5 8v5"/>',
+  trash: '<path d="M4 7h16M10 7V4h4v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+  cage: '<path d="M4 18V9.5l8-5.5 8 5.5V18"/><path d="M8 18V7M12 18V4.5M16 18V7M4 13.5h16"/><path d="M2 18h20"/>',
+  assault: '<path d="M4.5 19.5l9-9M13.5 10.5l6.5-6.5.5 3-5 5.5M7 13l4 4M3.5 20.5l2-2"/>',
+  truck: '<path d="M2 16.5V6h12v10.5M14 9h4.2l3.3 4.2v3.3H14"/><circle cx="6" cy="17.5" r="2"/><circle cx="17.5" cy="17.5" r="2"/>',
+  dot: '<circle cx="12" cy="12" r="7"/><path d="M12 8v4l2.5 2.5"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  rules: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
+  status: '<path d="M4 18a8 8 0 1116 0"/><path d="M12 18l4-6"/><path d="M4 18h16"/>',
+  log: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r=".8"/><circle cx="4" cy="12" r=".8"/><circle cx="4" cy="18" r=".8"/>',
+  eye: '<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  flagpin: '<path d="M5 21V4M5 4h11l-2 3.5 2 3.5H5"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/>',
+  ruler: '<path d="M3 16.5L16.5 3 21 7.5 7.5 21z"/><path d="M7 12.5l2 2M10 9.5l1.5 1.5M13 6.5l2 2"/>',
+  pen: '<path d="M4 20l1.2-4.2L16 5l3 3L8.2 18.8z"/><path d="M14 7l3 3"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+  fort: '<path d="M3 20h18M5 20v-6l3.5-6 3.5 6 3.5-6 3.5 6v6"/>',
+  reset: '<path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7"/><path d="M4 3.5V7h3.5"/>',
+  inspect: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v.5M12 11v5"/>',
+  cloud: '<path d="M7 18a4.5 4.5 0 01-.6-9 6 6 0 0111.5 1.6A3.8 3.8 0 0117.5 18z"/><path d="M12 11v5M9.8 13.8L12 16l2.2-2.2"/>',
+  net: '<circle cx="12" cy="5" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M11 6.8L6 16.2M13 6.8l5 9.4M7 18h10"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.5M4 12h.5M4 18h.5"/>',
+};
+const svg = (name, cls = '') => `<svg viewBox="0 0 24 24" class="${cls}" aria-hidden="true">${IC[name] ?? IC.dot}</svg>`;
+const FLAG = {
+  blue: '<svg class="hu-flag" viewBox="0 0 3 2"><rect width="3" height="1" fill="#2f6fe0"/><rect y="1" width="3" height="1" fill="#f6cd1f"/></svg>',
+  red: '<svg class="hu-flag" viewBox="0 0 3 2"><rect width="3" height=".67" fill="#f4f4f4"/><rect y=".67" width="3" height=".67" fill="#1f4fbf"/><rect y="1.33" width="3" height=".67" fill="#d42b2b"/></svg>',
+};
+// unit portraits: light silhouettes on the dark card
+const PORT = {
+  infantry: `<path d="M27 35c0-12 9-21 21-21s21 9 21 21v4H27z" fill="#d9dde2"/><path d="M24 38h48v4.5H24z" fill="#aeb5bd"/><rect x="41" y="17" width="14" height="7" rx="2" fill="#7b838c"/>
+    <path d="M35 42h26v9c0 8-5.8 13-13 13s-13-5-13-13z" fill="#c9ced4"/><path d="M36 46h24v5H36z" fill="#3b4148"/>
+    <path d="M12 96c0-19 10-29 26-32l10 7 10-7c16 3 26 13 26 32z" fill="#d9dde2"/><path d="M33 70h30l-3 26H36z" fill="#aeb5bd"/>
+    <rect x="37" y="74" width="9" height="9" rx="1.5" fill="#8a929b"/><rect x="50" y="74" width="9" height="9" rx="1.5" fill="#8a929b"/><path d="M18 78l12-5" stroke="#3b4148" stroke-width="3"/>`,
+  op: `<path d="M27 35c0-12 9-21 21-21s21 9 21 21v4H27z" fill="#d9dde2"/><path d="M24 38h48v4.5H24z" fill="#aeb5bd"/><rect x="33" y="27" width="30" height="9" rx="4" fill="#3b4148"/>
+    <path d="M35 42h26v9c0 8-5.8 13-13 13s-13-5-13-13z" fill="#c9ced4"/><path d="M12 96c0-19 10-29 26-32l10 7 10-7c16 3 26 13 26 32z" fill="#d9dde2"/>
+    <rect x="30" y="74" width="36" height="16" rx="4" fill="#5d656e"/><path d="M34 74l-3-10M62 74l3-10" stroke="#aeb5bd" stroke-width="2.5" stroke-linecap="round"/><rect x="38" y="77" width="20" height="10" rx="2" fill="#9cc3d6"/>`,
+  tank: `<path d="M8 66h80l-6 12H14z" fill="#aeb5bd"/><path d="M14 56h70l4 10H8z" fill="#d9dde2"/><path d="M30 44h30l8 12H24z" fill="#d9dde2"/><rect x="58" y="47" width="36" height="4" rx="2" fill="#c9ced4"/>
+    <g fill="#3b4148">${[18, 30, 42, 54, 66, 78].map(x => `<circle cx="${x}" cy="72" r="5.5"/>`).join('')}</g><rect x="36" y="40" width="10" height="5" rx="1" fill="#aeb5bd"/>`,
+  ifv: `<path d="M8 64h80l-6 12H14z" fill="#aeb5bd"/><path d="M8 64l10-14h58l12 14z" fill="#d9dde2"/><path d="M38 42h20l4 8H34z" fill="#c9ced4"/><rect x="58" y="44" width="28" height="3" rx="1.5" fill="#c9ced4"/>
+    <g fill="#3b4148">${[18, 31, 44, 57, 70, 82].map(x => `<circle cx="${x}" cy="71" r="5"/>`).join('')}</g>`,
+  apc: `<path d="M6 60l12-12h58l14 12-6 12H12z" fill="#d9dde2"/><path d="M40 42h18l3 6H37z" fill="#c9ced4"/><rect x="57" y="43" width="22" height="2.6" rx="1.3" fill="#c9ced4"/>
+    <g fill="#3b4148">${[20, 36, 60, 76].map(x => `<circle cx="${x}" cy="73" r="7"/>`).join('')}</g><g fill="#8a929b">${[20, 36, 60, 76].map(x => `<circle cx="${x}" cy="73" r="2.6"/>`).join('')}</g>`,
+  mortar: `<path d="M30 78L60 26" stroke="#d9dde2" stroke-width="9" stroke-linecap="round"/><path d="M46 52l-14 30M48 54l14 28" stroke="#aeb5bd" stroke-width="3.5" stroke-linecap="round"/>
+    <ellipse cx="28" cy="82" rx="16" ry="5" fill="#8a929b"/><circle cx="60" cy="26" r="5" fill="#3b4148"/>`,
+  artillery: `<path d="M10 74l24-8 50-26" stroke="#d9dde2" stroke-width="6" stroke-linecap="round"/><path d="M24 58h30l6 12H22z" fill="#c9ced4"/><path d="M30 52h18v8H30z" fill="#aeb5bd"/>
+    <circle cx="34" cy="76" r="9" fill="#3b4148"/><circle cx="34" cy="76" r="3.5" fill="#8a929b"/><path d="M40 70l40 12" stroke="#aeb5bd" stroke-width="4" stroke-linecap="round"/>`,
+  mavic: `<g fill="#d9dde2"><rect x="38" y="40" width="20" height="16" rx="5"/></g><path d="M40 44L22 30M56 44l18-14M40 52L22 66M56 52l18 14" stroke="#aeb5bd" stroke-width="4" stroke-linecap="round"/>
+    <g fill="none" stroke="#d9dde2" stroke-width="2.5">${[[20, 28], [76, 28], [20, 68], [76, 68]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="14" ry="4"/>`).join('')}</g><circle cx="48" cy="58" r="4" fill="#3b4148"/>`,
+  unknown: `<circle cx="48" cy="48" r="30" fill="none" stroke="#5d656e" stroke-width="4" stroke-dasharray="7 6"/><text x="48" y="60" font-family="Segoe UI,sans-serif" font-size="34" font-weight="700" fill="#8a929b" text-anchor="middle">?</text>`,
+};
+const portrait = (m, known = true) => `<svg viewBox="0 0 96 96">${known ? PORT[m._role === 'fpv' ? 'op' : m._role] ?? PORT.infantry : PORT.unknown}</svg>`;
+
+// ═══ command HUD ═══
+const ORD = {
+  toggleManual: ['joy', 'Control', 'E'], redraw: ['route', 'Re-route', 'R'], 'cancel-route': ['stop', 'Stop', 'X'],
+  attack: ['attack', 'Attack', 'F'], 'attack-sel': ['attack', 'Attack', 'F'], suppress: ['suppress', 'Suppress', 'U'], 'suppress-sel': ['suppress', 'Suppress', 'U'],
+  disengage: ['cease', 'Cease fire', 'X'], 'disengage-def': ['cease', 'Break off', 'X'], 'merge-nearest': ['merge', 'Merge', 'M'], regroup: ['regroup', 'Regroup', 'G'],
+  'fort-start': ['dig', 'Dig in', 'C'], 'fort-sel': ['dig', 'Dig in', 'C'], 'fort-stop': ['stop', 'Stop digging', 'C'],
+  'trench-clear-': ['assault', 'Assault', 'K'], 'embark:': ['board', 'Board', 'B'], bounding: ['overwatch', 'Overwatch', 'O'],
+  'hold-toggle': ['hold', 'Hold', 'H'], prone: ['prone', 'Go prone', 'Z'], 'recon-start': ['recon', 'Recon', 'R'], 'calc-horizon': ['horizon', 'Horizon', ''],
+  'bda-start': ['bda', 'Assess', ''], 'bda-abort': ['stop', 'Abort BDA', ''], 'direct-fire': ['aim', 'Aim & fire', 'T'], 'burst-fire-mode': ['burst', 'Burst fire', 'Y'],
+  'ammo-ap': ['ap', 'AP', '1'], 'ammo-he': ['he', 'HE', '2'], 'veh-dismount': ['dismount', 'Dismount', 'B'], 'veh-dismount-one:': ['dismount', 'Dismount 1', ''],
+  'mangal-install': ['cage', 'Add cage', ''], 'mangal-cancel': ['stop', 'Cancel cage', ''], 'mangal-remove': ['cage', 'Remove cage', ''],
+  artillery: ['mission', 'Fire mission', 'F'], 'art-fire-all': ['burst', 'Fire all', 'V'], 'art-cancel': ['stop', 'Cancel', 'X'], 'fpv-strike': ['fpv', 'FPV strike', 'F'],
+  scan: ['drone', 'Fly to', 'F'], 'mavic-fly-zone': ['zone', 'Fly zone', 'V'], patrol: ['patrol', 'Patrol', 'P'], 'relaunch-patrol': ['repeat', 'Relaunch', 'L'],
+  'mavic-aor-set': ['zone', 'Recon zone', 'N'], 'mavic-aor-clear': ['stop', 'Clear zone', ''], 'toggle-recon': ['repeat', 'Repeat', ''], 'abort-mavic': ['stop', 'Abort', 'X'],
+  'supply-ammo': ['crate', 'Ammo', 'Q'], 'supply-drones': ['crate', 'Drones', 'Q'], 'supply-battery': ['battery', 'Battery', 'Q'], 'toggle-auto-batt': ['bolt', 'Auto swap', ''],
+  'establish-antenna': ['antenna', 'Antenna', 'N'], 'cancel-antenna': ['stop', 'Cancel', ''], 'remove-antenna': ['antenna', 'Take down', ''],
+  'antenna-dismantle-abort': ['stop', 'Abort', ''], 'antenna-dismantle-': ['wrench', 'Dismantle', ''],
+  'convoy-route-plan': ['truck', 'Convoy route', ''], 'convoy-route-clear': ['stop', 'Clear route', ''], 'supply-cancel': ['stop', 'Cancel convoy', ''],
+  disband: ['trash', 'Disband', ''], 'cancel-draw': ['close', 'Close', ''],
+};
+const ordMeta = key => ORD[key] ?? Object.entries(ORD).find(([k]) => /[-:]$/.test(k) && key.startsWith(k))?.[1] ?? null;
+const keyOf = on => on.match(/_pa\('([^']+)'\)/)?.[1] ?? on.replace(/\(.*$/s, '').trim();
+function shortOf(key, label, meta) {
+  if (key === 'hold-toggle' && /^Release/.test(label)) return 'Release';
+  if (key === 'regroup' && /^Rejoin/.test(label)) return 'Rejoin';
+  if (key === 'fort-start' && /^Fortify/.test(label)) return 'Fortify';
+  if (/^Max Fort/.test(label)) return 'Max fort';
+  if (key === 'toggle-recon' && /^Stop/.test(label)) return 'Stop repeat';
+  if (key === 'prone' && /^Stand/.test(label)) return 'Stand up';
+  if (meta) return meta[1];
+  return label.replace(/[·(—:].*$/, '').trim().split(/\s+/).slice(0, 2).join(' ');
+}
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+function unitState(m, now, moving) {
+  const fight = activeFights.has(m) || [...activeFights.values()].some(f => f?.defender === m);
+  if (m._fire) return ['BURNING', 's-bad']; if (fight) return ['ENGAGED', 's-bad']; if ((m._suppressedUntil ?? 0) > now) return ['SUPPRESSED', 's-warn'];
+  if (m._immobilized) return ['IMMOBILISED', 's-warn']; if (moving) return ['MOVING', 's-ok']; if (m._fortifying) return ['DIGGING IN', 's-warn'];
+  if ((m._fortLevel ?? 0) > 0) return [String((typeof FORT_LABELS !== 'undefined' && FORT_LABELS[m._fortLevel]) || 'DUG IN').toUpperCase(), 's-ok'];
+  if (m._conds?.holdPos) return ['HOLDING', '']; if (m._prone) return ['PRONE', '']; return ['READY', ''];
+}
+function bar(label, frac, val, cls, id) {
+  const f = Math.max(0, Math.min(1, frac || 0));
+  return `<div class="hu-bar b-${cls}"><i ${id ? `id="${id}-bar" ` : ''}style="width:${(f * 100).toFixed(1)}%"></i><span>${label}<em ${id ? `id="${id}-v"` : ''}>${val}</em></span></div>`;
+}
+function unitCard(m, now, moving) {
+  const vm = GFX.model(m._role, m._side), rl = ROLES[m._role]?.label ?? m._role;
+  const name = vm?.name ?? (m._role === 'infantry' ? (m._squadOf ? 'Detached team' : 'Rifle squad') : { mortar: 'Mortar crew', artillery: 'Gun crew', mavic: 'Recon drone team', fpv: 'FPV strike team' }[m._role] ?? rl);
+  const sub = vm ? `${rl} · ${vm.L} × ${vm.W} m` : m._role === 'infantry' ? 'Infantry' : rl;
+  const [st, sc] = unitState(m, now, moving), bars = [];
+  const total = m._soldiers?.length || 0;
+  if (VEHICLE_GUN[m._role] && typeof vehParts === 'function' && vehParts(m)) {
+    const p = vehParts(m), cond = 1 - PART_KEYS.reduce((t, k) => t + (p[k] ?? 0), 0) / (PART_KEYS.length * 3);
+    bars.push(bar('CONDITION', cond, `${Math.round(cond * 100)}%`, cond > .66 ? 'ok' : cond > .33 ? 'warn' : 'bad'));
+  } else if (total > 1) bars.push(bar('STRENGTH', m._count / total, `${m._count} / ${total}`, 'str'));
+  if (m._maxAmmo > 0) { const a = Math.min(m._ammo ?? 0, m._maxAmmo); bars.push(bar('AMMO', a / m._maxAmmo, `${a} / ${m._maxAmmo}`, 'ammo')); }
+  if (m._role === 'mavic') bars.push(bar('BATTERY', (m._mavicBattery ?? 0) / 100, `${Math.round(m._mavicBattery ?? 0)}%`, 'batt', 'panel-batt'));
+  if (m._role === 'fpv') bars.push(bar('DRONES', Math.min(1, (m._drones ?? 0) / Math.max(1, m._maxDrones ?? 6)), `${m._drones ?? 0}`, 'batt'));
+  if ((m._fortLevel ?? 0) > 0 && typeof FORT_MAX !== 'undefined') bars.push(bar('POSITION', m._fortLevel / FORT_MAX, `${m._fortLevel} / ${FORT_MAX}`, 'fort'));
+  if ((m._suppressedUntil ?? 0) > now) { const s = Math.ceil((m._suppressedUntil - now) / 1000); bars.push(bar('SUPPRESSED', Math.min(1, s / 30), `${s} s`, 'bad')); }
+  const tab = m._sheet, logN = m._log?.length ?? 0;
+  const ft = (k, ic, tip, n) => `<button class="hu-ft${tab === k ? ' on' : ''}" title="${tip}" onclick="_hudSheet('${k}')">${svg(ic)}${n ? `<sup>${n > 99 ? '99+' : n}</sup>` : ''}</button>`;
+  return `<button class="hud-x hu-x" title="Close (Esc)" onclick="closePanel()">✕</button>
+    <div class="hu-top"><div class="hu-port">${portrait(m)}</div>
+      <div class="hu-id"><div class="hu-name" title="${esc(name)}">${esc(name)}</div><div class="hu-role">${esc(sub)}</div>
+        <div class="hu-state ${sc}">${st}</div><div class="hu-cnt">${FLAG[m._side] ?? ''}<span>×${m._count}</span></div></div></div>
+    <div class="hu-bars">${bars.join('')}</div>
+    <div class="hu-foot">${ft('info', 'info', 'Unit details')}${ft('dec', 'rules', 'Rules of engagement')}${ft('sts', 'status', 'Status & damage')}${ft('log', 'log', 'Unit log', logN)}</div>`;
+}
+const SHEET_T = { info: 'Unit details', dec: 'Rules of engagement', sts: 'Status', log: 'Unit log' };
+window._hudSheet = k => { const m = activePanel; if (!m) return; m._sheet = m._sheet === k ? null : k; renderPanel(); };
+let hudHover = null;
+renderPanel = function () {
+  const m = activePanel; if (!m) return;
+  const panel = document.getElementById('unit-panel'), now = Date.now(), moving = movingMarkers.has(m);
+  const keepScroll = panel.querySelector('.hud-sheet .pc')?.scrollTop ?? 0;
+  const tpl = document.createElement('template'); tpl.innerHTML = _buildActTab(m, now, moving);
+  const frag = tpl.content, tiles = [], chips = [];
+  for (const b of [...frag.querySelectorAll('button.pb')]) {
+    const on = b.getAttribute('onclick') || '', label = b.textContent.replace(/\s+/g, ' ').trim();
+    if (!on) chips.push(b.querySelector('span:last-child')?.innerHTML ?? esc(label));
+    else tiles.push({ on, label, key: keyOf(on), dis: b.disabled, cls: b.className });
+    b.remove();
+  }
+  if (!moving && !VEHICLE_GUN[m._role] && manualCtl?.unit !== m) {
+    const t = { on: "_pa('prone')", label: m._prone ? 'Stand up — move and fire freely' : 'Go prone — harder to see and hit, slower to move', key: 'prone', cls: m._prone ? 'on' : 'tac' };
+    const hi = tiles.findIndex(x => x.key === 'hold-toggle'); tiles.splice(hi >= 0 ? hi + 1 : tiles.length, 0, t);
+  }
+  for (const s of [...frag.querySelectorAll('.psec')]) { const n = s.nextElementSibling; if (!n || n.classList.contains('psec')) s.remove(); }
+  const notes = [...frag.children].filter(e => e.classList.contains('pb-note'));
+  const leadEl = notes.find(e => /^\s*Moving|selected|Right-click/i.test(e.textContent)) ?? null;   // the line that says what to do next
+  const lead = leadEl?.innerHTML ?? '';
+  leadEl?.remove();
+  const info = [...frag.children].length ? (() => { const d = document.createElement('div'); d.appendChild(frag); return d.innerHTML; })() : '<div class="pb-note">Nothing more to show.</div>';
+  const used = new Set();
+  const tileHtml = tiles.map((t, i) => {
+    const meta = ordMeta(t.key); let hk = meta?.[2] || '';
+    if (hk && used.has(hk)) hk = ''; if (hk) used.add(hk);
+    const cls = ['ord', /\batk\b/.test(t.cls) ? 'atk' : /\bsup\b/.test(t.cls) ? 'sup' : '', /\bon\b/.test(t.cls) || (t.key === 'toggle-auto-batt' && /ON/.test(t.label)) ? 'on' : '', t.key === 'disband' ? 'danger' : ''].filter(Boolean).join(' ');
+    return `<button class="${cls}" data-k="${esc(t.key)}" data-i="${i}" data-hk="${hk}" data-tip="${esc(t.label)}"${t.dis ? ' disabled' : ''} onclick="${esc(t.on)}">
+      <span class="ord-b">${svg(meta?.[0] ?? 'dot')}</span><span class="ord-l">${esc(shortOf(t.key, t.label, meta))}</span>${hk ? `<span class="ord-k">${hk}</span>` : ''}</button>`;
+  }).join('');
+  const tab = m._sheet;
+  const sheet = !tab ? '' : tab === 'info' ? info : tab === 'dec' ? _buildDecTab(m) : tab === 'sts' ? _buildStatusTab(m) : _buildLogTab(m);
+  panel.innerHTML = `
+    <div class="hud-orders hud-card">
+      <div class="hud-h"><b></b>Orders<span class="hud-chips">${chips.map(c => `<span class="hud-chip">${c}</span>`).join('')}</span></div>
+      <div class="hud-grid">${tileHtml || '<div class="pb-note" style="padding:6px 2px">No orders available.</div>'}</div>
+      <div class="hud-tip" data-lead="${esc(lead || 'Right-click the map to move · Shift+right-click adds a waypoint')}">${lead || 'Right-click the map to move · Shift+right-click adds a waypoint'}</div>
+    </div>
+    <div class="hud-right">
+      ${tab ? `<div class="hud-sheet hud-card"><div class="hud-h"><b></b>${SHEET_T[tab]}<button class="hud-x" onclick="_hudSheet('${tab}')">✕</button></div><div class="pc">${sheet}</div></div>` : ''}
+      <div class="hud-unit hud-card">${unitCard(m, now, moving)}</div>
+    </div>`;
+  panel.style.display = 'flex';
+  if (keepScroll) { const pc = panel.querySelector('.hud-sheet .pc'); if (pc) pc.scrollTop = keepScroll; }
+  if (hudHover) { const t = panel.querySelector(`.ord[data-k="${CSS.escape(hudHover)}"]`); if (t) hudTip(t); }
+  showPanelRange(m);
+  if ((m._role === 'fpv' || m._role === 'mavic') && !combatMode && m._fpvReadyAt === 0 && (m._fpvCooldownUntil ?? 0) <= now) showFPVHorizon(m);
+};
+function hudTip(t) {
+  const tip = document.querySelector('#unit-panel .hud-tip'); if (!tip) return;
+  if (!t) { tip.innerHTML = tip.dataset.lead ?? ''; return; }
+  tip.innerHTML = `<b>${esc(t.dataset.tip)}</b>${t.dataset.hk ? `<kbd>${esc(t.dataset.hk)}</kbd>` : ''}`;
+}
+{ const up = document.getElementById('unit-panel');
+  up.addEventListener('mouseover', e => { const t = e.target.closest('.ord'); if (t) { hudHover = t.dataset.k; hudTip(t); } });
+  up.addEventListener('mouseout', e => { const t = e.target.closest('.ord'); if (t && !t.contains(e.relatedTarget)) { hudHover = null; hudTip(null); } });
+  up._draggable = true;                                          // docked: never dragged around
+  // the status line sits just above the orders / unit card (not above an open details sheet)
+  const hudH = () => { const vis = up.style.display !== 'none' && up.offsetHeight;
+    const h = vis ? Math.max(up.querySelector('.hud-orders')?.offsetHeight ?? 0, up.querySelector('.hud-unit')?.offsetHeight ?? 0) : 0;
+    document.documentElement.style.setProperty('--hud-h', h + 'px'); };
+  new ResizeObserver(hudH).observe(up);
+  new MutationObserver(hudH).observe(up, { attributes: true, attributeFilter: ['style'], childList: true }); }
+// enemy units: an intel card, no orders
+renderEnemyIntelPanel = function (m) {
+  const panel = document.getElementById('unit-panel'), now = Date.now(), spotted = (m._spottedUntil ?? 0) > now;
+  const vm = spotted ? GFX.model(m._role, m._side) : null, rl = spotted ? (ROLES[m._role]?.label ?? 'Unknown') : 'Unknown contact';
+  const fort = spotted && typeof FORT_LABELS !== 'undefined' && m._fortLevel > 0 ? FORT_LABELS[m._fortLevel] : null;
+  panel.innerHTML = `<div class="hud-right" style="width:300px"><div class="hud-unit hud-card hud-intel">
+    <button class="hud-x hu-x" title="Close (Esc)" onclick="closePanel()">✕</button>
+    <div class="hu-top"><div class="hu-port">${portrait(m, spotted)}</div>
+      <div class="hu-id"><div class="hu-name">${esc(vm?.name ?? rl)}</div><div class="hu-role">Enemy${spotted ? ` · ${esc(rl)}` : ''}</div>
+        <div class="hu-state ${spotted ? 's-bad' : ''}">${spotted ? 'SPOTTED' : 'NOT IN SIGHT'}</div><div class="hu-cnt">${FLAG[m._side] ?? ''}<span>${spotted ? `~${m._count}` : '?'}</span></div></div></div>
+    <div style="margin-top:10px">
+      ${spotted ? `${fort ? `<div class="pb-note">Fortification: ${esc(fort)}</div>` : ''}${activeFights.has(m) ? '<div class="pb-note" style="color:#ff8a80">Engaging our forces</div>' : ''}`
+        : `<div class="pb-note">${m._lastKnownPos ? 'Last known position on record' : 'No current intelligence'}</div>`}
+      <div class="pb-note" style="color:#6f7782;margin-top:4px">Intelligence view — no orders available</div></div></div></div>`;
+  panel.style.display = 'flex';
+};
+// prone / stand up for every selected foot unit at once
+{ const base = window._pa;
+  window._pa = function (action) {
+    if (action === 'prone') {
+      const m = activePanel; if (!m) return;
+      const v = !m._prone;
+      for (const u of new Set([m, ...selectedMarkers])) if (allMarkers.includes(u) && !u._removed && _isOwn(u) && !VEHICLE_GUN[u._role] && !movingMarkers.has(u)) setProne(u, v);
+      renderPanel(); return;
+    }
+    return base.apply(this, arguments);
+  }; }
+// order hotkeys (letters on the tiles); E (manual control), S (split) and Esc/Enter keep their old meaning
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || manualCtl) return;
+  const ae = document.activeElement; if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.offsetParent !== null) return;
+  const panel = document.getElementById('unit-panel'); if (panel.style.display === 'none' || !activePanel) return;
+  if (activePanel._side !== userSide && !_adminAuthed) return;
+  const k = e.key.length === 1 ? e.key.toUpperCase() : ''; if (!k || k === 'E' || k === 'S') return;
+  const t = panel.querySelector(`.ord[data-hk="${CSS.escape(k)}"]:not([disabled])`); if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 140);
+  t.click();
+});
+
+// ═══ top bar, tool rail ═══
+{
+  const tl = document.createElement('div'); tl.id = 'ui-top-l';
+  tl.innerHTML = `<div class="ui-pill ui-brand"><svg viewBox="0 0 24 24" fill="none" stroke="#e5b440" stroke-width="1.8" stroke-linecap="round"><path d="M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3z"/><path d="M12 7v10M7.5 9.5l9 5M16.5 9.5l-9 5"/></svg>VPI1<small>Tactical map</small></div>
+    <div class="ui-pill" id="ui-side"></div>`;
+  document.body.appendChild(tl);
+  const cas = document.getElementById('cas-box'); if (cas) tl.appendChild(cas);
+  const tr = document.createElement('div'); tr.id = 'ui-top-r'; document.body.appendChild(tr);
+  for (const id of ['weather-widget', 'clock-widget']) { const el = document.getElementById(id); if (el) tr.appendChild(el); }
+  const side = () => { const el = document.getElementById('ui-side'); if (!el || !userSide) return; el.classList.add('show');
+    el.innerHTML = `${FLAG[userSide].replace('hu-flag', '')}${userSide === 'blue' ? 'Ukraine' : 'Russia'}<span style="color:var(--ui-dim);font-weight:500">${userSide === 'blue' ? 'Blue' : 'Red'} side</span>`; };
+  setInterval(side, 1500); side();
+  const lb = document.getElementById('login-box'), lt = document.getElementById('login-title');
+  if (lt) { lt.textContent = 'VPI1 · Tactical map'; const sub = document.createElement('div'); sub.id = 'login-sub'; sub.textContent = 'Enter your side’s access code to join the operation.'; lt.after(sub); }
+  // tool rail: icons + tooltips
+  const T = { 'dep-btn': ['flagpin', 'Place deployment point'], 'search-btn': ['search', 'Find units'], 'ruler-btn': ['ruler', 'Measure distance'], 'hz-btn': ['horizon', 'Horizon / line of sight from a point'],
+    'annotate-btn': ['pen', 'Draw on the map'], 'elev-btn': ['layers', 'Map style'], 'fort-btn': ['fort', 'Fortification lines'], 'terrain-info-btn': ['inspect', 'Inspect terrain'],
+    'gh-btn': ['cloud', 'GitHub sync'], 'mp-btn': ['net', 'Multiplayer'], 'adm-btn': ['gear', 'Admin'], 'tlog-btn': ['list', 'Team log'] };
+  const tb = document.getElementById('toolbar');
+  if (tb) {
+    for (const [id, [ic, tip]] of Object.entries(T)) { const b = document.getElementById(id); if (!b) continue; b.innerHTML = svg(ic); b.dataset.tip = tip; b.removeAttribute('title'); }
+    const reset = [...tb.querySelectorAll('.tb-btn')].find(b => /resetMap/.test(b.getAttribute('onclick') || '')); if (reset) { reset.innerHTML = svg('reset'); reset.dataset.tip = 'Reset map view'; reset.removeAttribute('title'); }
+    const los = document.createElement('button'); los.className = 'tb-btn' + (LOS.on ? ' on' : ''); los.id = 'los-btn'; los.dataset.tip = 'Line of sight shading'; los.innerHTML = svg('eye');
+    los.onclick = () => losToggle(); tb.insertBefore(los, tb.firstChild);
+    const sep = document.createElement('div'); sep.className = 'tb-sep'; los.after(sep);
+    const elev = document.getElementById('elev-btn');
+    const label = () => { if (!elev) return; const mode = typeof mapMode !== 'undefined' ? mapMode : 'realistic'; elev.innerHTML = svg('layers') + `<span class="tb-l">${({ realistic: 'REAL', terrain: 'TER', hybrid: 'HYB', satellite: 'SAT', elevation: 'ELEV', osm: 'OSM' })[mode] ?? ''}</span>`; };
+    const base = setMapMode; setMapMode = function (mode) { base.apply(this, arguments); setTimeout(label, 0); };
+    label();
+  }
+  map.zoomControl?.setPosition('bottomleft');
+}
 })();
 
 </script>
