@@ -1510,12 +1510,17 @@ const STREAM_NEAR_DEG = 0.00018; // ~20m
 const BRIDGE_THR      = 0.00035; // ~35m
 let _terrainGrid = null, _waterGrid = null, _riverGrid = null, _bridgeGrid = null;
 var _houseGrid = null; // village houses (built by the realistic-view module) — buildings for cover, LOS and vehicles
+// stable id of a building (its first corner, ~1 m); buildings reduced to rubble are listed in _bldGone
+function bldKey(r) { return r._k ?? (r._k = 'b' + Math.round(r[0][0] * 1e5) + '_' + Math.round(r[0][1] * 1e5)); }
+var _bldGone = new Set();
+const _bldUp = r => !_bldGone.size || !_bldGone.has(bldKey(r));
 
 // Is pt inside a village house (or within bufM metres of one)?
 function houseAt(pt, bufM = 0) {
   if (!_houseGrid) return null;
   const pad = bufM / 111320;
   for (const hs of (pad ? _houseGrid.inBox(pt[0] - pad, pt[1] - pad * 1.5, pt[0] + pad, pt[1] + pad * 1.5) : _houseGrid.atPoint(pt[0], pt[1]))) {
+    if (!_bldUp(hs.ring)) continue;
     if (pointInPolygon(pt, hs.ring)) return hs;
     if (pad) for (let i = 0; i < hs.ring.length; i++) if (pointNearSegment(pt, hs.ring[i], hs.ring[(i + 1) % hs.ring.length], pad)) return hs;
   }
@@ -1526,7 +1531,7 @@ function segCrossesHouse(a, b) {
   if (!_houseGrid) return false;
   const ax = a[1], ay = a[0], bx = b[1], by = b[0];
   for (const hs of _houseGrid.inSegBox(a, b)) {
-    const r = hs.ring;
+    const r = hs.ring; if (!_bldUp(r)) continue;
     if (pointInPolygon(b, r)) return true;
     for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; if (_seg2x(ax, ay, bx, by, p[1], p[0], q[1], q[0])) return true; }
   }
@@ -2543,7 +2548,13 @@ function executeHEFire(attacker, latlng, opts = {}) {
     const _g = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
     pt = _mcOffset(pt, _g() * _mrad / 1000 * _rng, _g() * _mrad / 1000 * _rng);
     // a building in the line of fire takes the round
-    const _ob = _firstBuildingOnLine(_from, pt);
+    let _ob = _firstBuildingOnLine(_from, pt);
+    // trees between the gun and the aim point may take the round first (an HE shell bursts in the branches)
+    const _tree = typeof treeStop === 'function' ? treeStop(_from, pt, _isAP ? (attacker._role === 'tank' ? 'tankAP' : 'acAP') : (attacker._role === 'tank' ? 'tankHE' : 'acHE')) : null;
+    if (_tree && (!_ob || segMeters(_from, _tree) < segMeters(_from, _ob))) {
+      _ob = _tree; const _tl = L.latLng(_tree[0], _tree[1]);
+      setTimeout(() => { try { window.treeHitFx?.(_tl, _isAP ? 'tankAP' : 'tankHE'); if (_isAP || attacker._role === 'tank') rvAddImpact(_tl, _isAP ? 'ap' : 'fpv'); } catch (e) {} }, segMeters(_from, _tree) / (_isAP ? 1.4 : .85));
+    }
     if (_ob) { pt = _ob; _blocked = true; }
     else {
       for (const t of allMarkers) {
@@ -4181,7 +4192,9 @@ function fightTick(attacker, defender) {
   const maxRange = Math.max(unitRangeM(attacker), unitRangeM(defender), 1);
   // accuracy 1.0 at ≤50m, falls to ~0.15 at max range; fog/rain reduce further
   // drone crew ground combat — reduced training vs infantry (50% effectiveness)
-  const accuracy = Math.max(0.08, (1 - Math.pow(distM / maxRange, 0.7) * 0.85) * groundVisibilityFactor) *
+  // woods between the two take some of the fire (the more trees, the more)
+  const accuracy = (typeof treeScreen === 'function' ? treeScreen(markerPos(attacker), markerPos(defender), VEHICLE_GUN[attacker._role] ? (attacker._role === 'tank' ? 'tankHE' : 'acHE') : 'rifle') : 1) *
+    Math.max(0.08, (1 - Math.pow(distM / maxRange, 0.7) * 0.85) * groundVisibilityFactor) *
     ((attacker._role === 'fpv' || attacker._role === 'mavic') ? 0.5 : 1.0);
   // inconclusive chance: 15% at close range → 60% at max range
   const inconclusiveChance = 0.15 + (1 - accuracy) * 0.55;
@@ -7125,6 +7138,7 @@ let _fbSnapshotReady = false; // becomes true once our side's snapshot has arriv
 const _killedUidCache = new Set();
 let _casualties = { blue:{own:0,enemyKnown:0}, red:{own:0,enemyKnown:0} }; // uids of destroyed units — prevents re-creation from stale Firebase echoes
 const _fbInitSnapshotDone = {}; // tracks per-side first-snapshot orphan cleanup
+const _fbAppliedOnce = {};       // per side: the first snapshot has been applied (it is the saved state — never an echo)
 
 function getFBConfig() { try { return JSON.parse(localStorage.getItem(FB_KEY)) || FB_DEFAULT_CFG; } catch { return FB_DEFAULT_CFG; } }
 function setFBConfig(c) { localStorage.setItem(FB_KEY, JSON.stringify(c)); }
@@ -7219,8 +7233,11 @@ function initFirebase() {
               if (_om._side === side && _om._uid && !_fbUidSet.has(_om._uid)) removeUnit(_om);
             }
           }
-          fbApplySideSnapshot(side, all);
+          var _first = !_fbAppliedOnce[side];
+          fbApplySideSnapshot(side, all, _first);
+          _fbAppliedOnce[side] = true;
           if (side === userSide) _fbSnapshotReady = true;
+          if (_first && typeof window.uxRestore === 'function') window.uxRestore(side);
         });
       });
 
@@ -7364,7 +7381,7 @@ function _fbKillUnit(m, reason) {
   _fbDb.ref('unit_kills/' + m._uid).set({ killedAt: Date.now(), clientId: _fbClientId, reason: reason || 'kia' }).catch(function() {});
 }
 
-function fbApplySideSnapshot(side, all) {
+function fbApplySideSnapshot(side, all, first) {
   if (!userSide && !_adminAuthed) return;
   // uid → marker lookup built once per snapshot (was a linear search per unit)
   var byUid = new Map();
@@ -7373,17 +7390,18 @@ function fbApplySideSnapshot(side, all) {
     var d = all[uid];
     if (!d || !d.uid) continue;
     if (d.updatedAt && d.updatedAt < GLOBAL_RESET_TS) continue;
-    fbApplyUnit(d, byUid);
+    fbApplyUnit(d, byUid, first);
   }
   spreadColocatedMarkers(); // fan out any stacked units after state loads
 }
 
-function fbApplyUnit(d, byUid) {
+function fbApplyUnit(d, byUid, first) {
   var existing = byUid ? byUid.get(d.uid) : allMarkers.find(function(m) { return m._uid === d.uid; });
   if (existing && existing._removed) existing = null; // removed earlier in this snapshot
   if (existing) {
-    // Skip echo (own update reflected back) — own writes already applied locally
-    if (d.clientId === _fbClientId) return;
+    // Skip echo (own update reflected back) — own writes already applied locally. Not on the first snapshot after
+    // loading: that is the saved state, written by this tab before the reload.
+    if (d.clientId === _fbClientId && !first) return;
     if (d.route && d.route.length >= 2) {
       if (movingMarkers.has(existing)) {
         var old = movingMarkers.get(existing);
@@ -7417,7 +7435,7 @@ function fbApplyUnit(d, byUid) {
     // hull/turret orientation and cover posture (manual control on the other client)
     if (d.hdg != null) { existing._heading = d.hdg; existing._turretHdg = d.tur ?? d.hdg; applyUnitOrientation(existing); }
     existing._prone = !!d.prone;
-    if (d.mor != null && existing._side !== userSide) { existing._mor = d.mor; existing._broken = !!d.brk; existing._surrendered = d.sur ? (existing._surrendered || Date.now()) : 0; }
+    if (d.mor != null && (existing._side !== userSide || first)) { existing._mor = d.mor; existing._broken = !!d.brk; existing._surrendered = d.sur ? (existing._surrendered || Date.now()) : 0; }
     existing._squadOf = d.sq ?? null;
     if (d.parts) partsFromStr(existing, d.parts);
     if (VEHICLE_GUN[existing._role]) {
@@ -7621,8 +7639,8 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-POW13';
-  const GLOBAL_RESET_TS = 1795874315875; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
+const VERSION = '2026-11-28-WORLD14';
+  const GLOBAL_RESET_TS = 1795874315875; window.GLOBAL_RESET_TS_V = GLOBAL_RESET_TS; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
   function seededRand(str) {
@@ -9507,13 +9525,14 @@ function _losBuildingOnPath(ptA, ptB) {
   }
   const ax=ptA[1],ay=ptA[0],bx=ptB[1],by=ptB[0];
   for (const ring of _urbanLosGrid.inSegBox(ptA, ptB)) {
+    if (!_bldUp(ring)) continue;
     const n=ring.length;
     for (let i=0,j=n-1;i<n;j=i++) {
       if (_seg2x(ax,ay,bx,by,ring[i][1],ring[i][0],ring[j][1],ring[j][0])) return true;
     }
   }
   if (_houseGrid) for (const hs of _houseGrid.inSegBox(ptA, ptB)) {
-    const r = hs.ring;
+    const r = hs.ring; if (!_bldUp(r)) continue;
     for (let i=0,j=r.length-1;i<r.length;j=i++) if (_seg2x(ax,ay,bx,by,r[i][1],r[i][0],r[j][1],r[j][0])) return true;
   }
   return false;
@@ -9523,7 +9542,7 @@ function _firstBuildingOnLine(ptA, ptB) {
   if (!_urbanLosGrid) { _urbanLosGrid = new SpatialGrid(); for (const ring of _URBAN_POLYS) _urbanLosGrid.add(ring, _bboxOf(ring)); }
   const ax = ptA[1], ay = ptA[0], bx = ptB[1], by = ptB[0], L0 = segMeters(ptA, ptB);
   let best = null;
-  const test = r => { for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+  const test = r => { if (!_bldUp(r)) return; for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
     const t = _seg2xT(ax, ay, bx, by, r[i][1], r[i][0], r[j][1], r[j][0]);
     if (t != null && t * L0 > 3 && (best == null || t < best)) best = t; } };
   for (const ring of _urbanLosGrid.inSegBox(ptA, ptB)) test(ring);
@@ -10450,8 +10469,8 @@ function rvDrawTile(c, coords, dpr) {
     ctx.strokeStyle = 'rgba(60,52,34,.45)'; ctx.lineWidth = .7; ctx.stroke();
   }
   const yardTrees = z >= 15 ? G.ytrees.inBox(s, w, n, e).map(t => ({ x: px(t.p), y: py(t.p), r: t.rM / mpp, h: t.h, burnt: impacts.length && damagedAt(t.p[0], t.p[1], (t.h * 1e7) | 0) })) : [];
-  if (z >= 14) for (const hs of G.houses.inBox(s, w, n, e)) roofs.push({ pts: hs.ring.map(p => [px(p), py(p)]), ang: hs.ang, h: hs.h, hM: hs.hM });
-  for (const b of (z >= 13 ? G.bld.inBox(s, w, n, e) : [])) roofs.push({ pts: b.ring.map(p => [px(p), py(p)]), ang: b.ang, h: b.h, hM: b.kind === 'kml' ? 6 : 5 });
+  if (z >= 14) for (const hs of G.houses.inBox(s, w, n, e)) if (_bldUp(hs.ring)) roofs.push({ pts: hs.ring.map(p => [px(p), py(p)]), ang: hs.ang, h: hs.h, hM: hs.hM });
+  for (const b of (z >= 13 ? G.bld.inBox(s, w, n, e) : [])) if (_bldUp(b.ring)) roofs.push({ pts: b.ring.map(p => [px(p), py(p)]), ang: b.ang, h: b.h, hM: b.kind === 'kml' ? 6 : 5 });
 
   // 6 ─ woods: understory, then individual crowns (or canopy texture when zoomed out)
   if (woods.length) {
@@ -10620,11 +10639,12 @@ function rvDrawTile(c, coords, dpr) {
 }
 
 // Shell impacts leave a crater and strip the canopy around it (visual; redraws affected tiles)
-function rvAddImpact(latlng, type) {
+function rvAddImpact(latlng, type, rec) {
   // crater radius (m), radius trees can come down in (m), chance for a tree right at the burst (less further out):
   // a heavy shell fells a handful of trees, not the whole stand; an AP shot only now and then fells one
   const [r, kill, pk] = { shell: [6, 9, .65], mortar: [4, 6, .55], fpv: [1.8, 3, .4], tank: [3, 5, .5], ap: [0, 3.2, .3] }[type] ?? [4, 5, .5];
-  RV.impacts.push({ lat: latlng.lat, lng: latlng.lng, r, kill, p: pk, sd: (Math.random() * 1e9) | 0 });
+  RV.impacts.push(rec ?? { lat: latlng.lat, lng: latlng.lng, r, kill, p: pk, sd: (Math.random() * 1e9) | 0 });
+  if (!rec) try { window.onRvImpact?.(RV.impacts[RV.impacts.length - 1]); } catch (e) {}
   if (RV.impacts.length > 500) RV.impacts.shift();
   if (!map.hasLayer(realisticLayer)) return;
   for (const key in realisticLayer._tiles) {
@@ -11740,20 +11760,7 @@ function issueMoveOrder(ll, shift) {
     const al = aliveSoldiers(ap); selSoldiers(ap, al.slice(al.length - pendingSplitCount).map(s => s.id));
   }
   pendingSplitCount = null;
-  if (shift) {
-    _pendingWps.push(dest);
-    for (const m of units) {
-      const st = movingMarkers.get(m);
-      if (!st || m._selPartial) continue;
-      const fut = st.route.slice(st.seg + 1);
-      if (fut.length < 1) continue;
-      assignRoute(m, [markerPos(m), ...fut.slice(0, -1), dest, fut[fut.length - 1]]);
-    }
-    _drawPendingWps(); _pingAt(dest, true);
-    setStatus(`Waypoint ${_pendingWps.length} · RMB sets the destination · Enter = go to the last waypoint · Esc clears`);
-    return true;
-  }
-  const wps = _pendingWps.slice(); _clearPendingWps();
+  _clearPendingWps();
   // individually selected soldiers leave their squad as a team
   const fresh = new Set();
   const elems = units.map(m => {
@@ -11770,7 +11777,10 @@ function issueMoveOrder(ll, shift) {
     if (!slotOf.has(key)) { slotOf.set(key, slots.length); slots.push([]); }
     slots[slotOf.get(key)].push(e);
   }
-  const from = wps.length ? wps[wps.length - 1] : _centroid(elems);
+  // with Shift each unit keeps the route it has and this point is added after its end
+  const ends = new Map(elems.map(e => { const st = shift && !fresh.has(e) ? movingMarkers.get(e) : null; return [e, st ? [markerPos(e), ...st.route.slice(st.seg + 1)] : [markerPos(e)]]; }));
+  const ep = elems.map(e => { const r = ends.get(e); return r[r.length - 1]; });
+  const from = [ep.reduce((t, q) => t + q[0], 0) / ep.length, ep.reduce((t, q) => t + q[1], 0) / ep.length];
   const offs = _formation(slots, segMeters(from, dest) > 5 ? from : _centroid(elems), dest);
   const keep = activePanel;
   const stamp = Date.now();
@@ -11778,7 +11788,9 @@ function issueMoveOrder(ll, shift) {
     const [ox, oy] = offs[i], rk = sl.length > 1 ? `rg:${sl[0]._squadOf ?? sl[0]._uid}:${stamp}` : null;
     sl.forEach((e, j) => {
       const jx = sl.length > 1 ? (j - (sl.length - 1) / 2) * 2.5 : 0;      // a squad's teams stop a few metres apart, then merge
-      const route = [markerPos(e), ...wps.map(w => _mcOffset(w, ox + jx, oy)), _mcOffset(dest, ox + jx, oy)];
+      const base = ends.get(e), start = base[base.length - 1], goal = _mcOffset(dest, ox + jx, oy);
+      let leg = null; try { leg = typeof findRoute === 'function' ? findRoute(e, start, goal) : null; } catch (err) { console.warn('route finding', err); }
+      const route = [...base, ...(leg ?? [start, goal]).slice(1)];
       e._rejoining = false; e._regroup = rk;
       pendingSplitCount = null;
       assignRoute(e, route);
@@ -11787,6 +11799,7 @@ function issueMoveOrder(ll, shift) {
       }
     });
   });
+  if (shift) setStatus('Point added to the route · Shift+RMB adds another · RMB gives a new order');
   // the selection follows the units that were sent
   const sent = elems.filter(e => allMarkers.includes(e));
   const squads = new Set(_selSquads);
@@ -11794,7 +11807,7 @@ function issueMoveOrder(ll, shift) {
   if (sent.length === 1) selectForRoute(sent[0], true);
   else if (keep && allMarkers.includes(keep) && selectedMarkers.has(keep)) { activePanel = keep; renderPanel(); }
   else if (keep && !selectedMarkers.has(keep)) closePanel();
-  _pingAt(dest); saveState(); _selStatus();
+  _pingAt(dest, shift); saveState(); if (!shift) _selStatus();
   return true;
 }
 function commitPendingWaypoints() {
@@ -13060,6 +13073,7 @@ function groundAt(p) { if (typeof _roadNear === 'function' && _roadNear(p, 6)) r
 // ═══ wrecks ═══
 const wrecks = [];
 function makeWreck(o) {
+  if (o.u && wrecks.some(w => w.u === o.u)) return;                // one wreck per vehicle (also when it comes back from the world record)
   const A = GFX.art(o.role, o.side === 'red' ? 'red' : 'blue'), M = A.M, B = M.B, r = GFX.rngOf(((o.lat * 1e6) ^ (o.lng * 1e6)) | 0);
   const [px, py] = M.geo.piv;
   let tl = B / 2 + px - M.R, tt = B / 2 + py - M.R, rot = ((o.tur ?? o.hdg) - o.hdg);
@@ -13069,18 +13083,20 @@ function makeWreck(o) {
     + `<img class="v-hull" alt="" src="${A.wHull}" style="left:${pc(B / 2 - A.hw / 2, B)};top:${pc(B / 2 - A.hh / 2, B)};width:${pc(A.hw, B)};height:${pc(A.hh, B)}">${ring}`
     + `<div class="veh-gun" style="left:${pc(tl, B)};top:${pc(tt, B)};width:${pc(M.R * 2, B)};height:${pc(M.R * 2, B)};transform:rotate(${rot}deg)"><img alt="" src="${A.wTur}"></div></div></div></div>`;
   const mk = L.marker([o.lat, o.lng], { icon: L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] }), interactive: false, keyboard: false, zIndexOffset: -2500 }).addTo(map);
-  wrecks.push({ mk, lat: o.lat, lng: o.lng, M, hdg: o.hdg, born: Date.now(), cook: o.cook });
+  wrecks.push({ mk, lat: o.lat, lng: o.lng, M, hdg: o.hdg, born: Date.now(), cook: o.cook, u: o.u });
   if (wrecks.length > 60) map.removeLayer(wrecks.shift().mk);
-  explosion(L.latLng(o.lat, o.lng), o.cook ? 9 : 5);
+  if (!o.old) { explosion(L.latLng(o.lat, o.lng), o.cook ? 9 : 5); if (!window._wreckNoRec) try { window.onWreck?.(o); } catch (e) {} }
 }
 function snapVeh(m) {
   const el = m?.getElement?.(); if (!m || !VEHICLE_GUN[m._role]) return null;
   const vis = m._side === userSide || _adminAuthed || (el && el.style.display !== 'none');
   if (!vis) return null;
   const ll = visLL(m);
-  return { lat: ll.lat, lng: ll.lng, hdg: m._heading ?? 0, tur: m._turretHdg, role: m._role, side: m._side, cook: !!m._cookoff };
+  return { lat: ll.lat, lng: ll.lng, hdg: m._heading ?? 0, tur: m._turretHdg, role: m._role, side: m._side, cook: !!m._cookoff, u: m._uid };
 }
-GFX.wreckOf = m => { const s = snapVeh(m); if (s) makeWreck(s); };
+// (a wreck made because another player's kill arrived is theirs to record)
+GFX.wreckOf = m => { const s = snapVeh(m); if (!s) return; window._wreckNoRec = true; try { makeWreck(s); } finally { window._wreckNoRec = false; } };
+GFX.makeWreck = makeWreck;
 { const base = damageUnit;
   damageUnit = function (marker, cas) { const s = snapVeh(marker); const dead = base.apply(this, arguments); if (dead && s) { s.cook = s.cook || !!marker._cookoff; makeWreck(s); } return dead; }; }
 
@@ -13112,7 +13128,7 @@ function tick() {
       if (d > Math.max(45, 30 * (now - (m._tkT ?? now)) / 1000)) { m._tkLast = vp; m._tkT = now; }      // teleported / respawned
       else if (d >= 1.1) {
         const mid = [(last.lat + vp.lat) / 2, (last.lng + vp.lng) / 2], gnd = groundAt(mid);
-        if (gnd !== 'forest' && !waterAt(mid)) addSeg({ a: [last.lat, last.lng], b: [vp.lat, vp.lng], w: M.trackW, g: M.gauge, tyre: !M.tracked, k: gnd === 'road' ? .45 : gnd === 'urban' ? .55 : 1, t: dnow });
+        if (gnd !== 'forest' && !waterAt(mid)) addSeg({ u: m._uid, sd: m._side, a: [last.lat, last.lng], b: [vp.lat, vp.lng], w: M.trackW, g: M.gauge, tyre: !M.tracked, k: gnd === 'road' ? .45 : gnd === 'urban' ? .55 : 1, t: dnow });
         m._tkLast = vp; m._tkT = now; m._gnd = gnd;
       }
     }
@@ -14449,6 +14465,7 @@ function figPoints(m, trueScale) {                            // where each sold
 }
 function impactFx(o) {
   const ll = L.latLng(o.to[0], o.to[1]);
+  if (o.impact === 'tree') { treeHitFx(ll, o.kind); return; }
   if (o.impact === 'none' || !nearView(ll)) return;
   const FX = GFX.FX, z = map.getZoom();
   if (o.impact === 'dirt') {
@@ -14470,6 +14487,7 @@ function impactFx(o) {
 }
 // one round. o: { from, to, kind, side, shooter, delay, tracer, impact, vis, onImpact } → ms until it lands
 function fireRound(o) {
+  if (o.trees !== false && !o.mainGun && TREE_LAM[o.kind]) { const ts = treeStop(o.from, o.to, o.kind); if (ts) { o.to = ts; o.impact = 'tree'; } }
   const W = WPN[o.kind] ?? WPN.rifle, T = Math.max(30, segMeters(o.from, o.to) / W.v * 1000), delay = o.delay ?? 0;
   const go = () => {
     if (o.vis !== false && nearView(L.latLng(o.from[0], o.from[1]))) {
@@ -15187,11 +15205,14 @@ function mcRound(m, sh, aim, dist, T, delay, sound) {
     * (manualCtl?.keys?.size && /[wasd]/.test([...manualCtl.keys].join('')) ? 1.8 : 1) * ((m._suppressedUntil ?? 0) > Date.now() ? 1.4 : 1) / morAcc(m);
   const sd = mrad / 1000 * dist + .15;
   let to = llAdd(aim, gauss() * sd, gauss() * sd);
-  const wall = dist > 8 ? _firstBuildingOnLine(sh.from, to) : null; if (wall) to = wall;
+  let wall = dist > 8 ? _firstBuildingOnLine(sh.from, to) : null;
+  const tree = dist > 15 ? treeStop(sh.from, to, sh.kit) : null;
+  if (tree && (!wall || segMeters(sh.from, tree) < segMeters(sh.from, wall))) wall = tree;
+  if (wall) to = wall;
   if (sh.s) sh.s.ammo = Math.max(0, sh.s.ammo - 1 / MAG[sh.kit]); else m._ammo = Math.max(0, m._ammo - 1 / 30);
   sh.n = (sh.n ?? 0) + 1;
   const from = sh.from, rnd = sh.n;
-  BAL.fireRound({ from, to, kind: sh.kit, side: m._side, shooter: m, delay, tracer: sh.kit === 'mg' ? rnd % 4 === 1 : rnd % 5 === 0, impact: 'dirt', sound,
+  BAL.fireRound({ from, to, kind: sh.kit, side: m._side, shooter: m, delay, tracer: sh.kit === 'mg' ? rnd % 4 === 1 : rnd % 5 === 0, impact: wall && wall === tree ? 'tree' : 'dirt', sound, trees: false,
     onImpact: () => { if (!wall) mcHit(m, from, to, dist); } });
 }
 function mcHit(m, from, to, dist) {
@@ -15481,6 +15502,669 @@ setTimeout(() => {
   (sb ?? document.getElementById('los-btn'))?.after(b);
   if (sb) { sb.dataset.tip = 'Sound · volume'; sb.onclick = e => { e.stopPropagation(); sndInit(); openSettings('audio'); }; }
 }, 50);
+
+// ═══ route finding: a move order takes the quickest way, not the straight line. A grid search over the ground
+// between the unit and its goal: roads fast, fields, woods slow (very slow for vehicles), built-up areas closed to
+// vehicles, deep water closed to all but infantry, rivers and fortification lines slow or closed by type, and a
+// cost for every change of direction (vehicles slow down to turn). The cell path is then pulled straight wherever a
+// straight line is no slower, so routes look like a driver's or a patrol's, not a staircase. ═══
+const PF_TURN = { tank: 1.1, ifv: .9, apc: 1.4, artillery: 2.5 };
+function findRoute(m, a, b) {
+  if (!m || !a || !b || (m._role === 'mavic' && m._mavicMission)) return null;
+  const D = segMeters(a, b); if (D < 30) return null;
+  // search the ground around the straight line first; if a long obstacle (a ditch line, a town, a lake) closes it
+  // off, look wider (coarser) — up to a few km round
+  for (const pad of [Math.max(160, D * .35), Math.max(900, D * 1.2), Math.max(2600, D * 2.2)]) {
+    const r = findRouteIn(m, a, b, D, pad); if (r !== undefined) return r;
+  }
+  return null;
+}
+function findRouteIn(m, a, b, D, pad) {
+  const veh = !!VEHICLE_ARMOR[m._role], role = m._role, t0 = performance.now();
+  const kx = 111320 * Math.cos(a[0] * D2R), toLL = (x, y) => [a[0] + y / 111320, a[1] + x / kx];
+  const Bx = (b[1] - a[1]) * kx, By = (b[0] - a[0]) * 111320;
+  const x0 = Math.min(0, Bx) - pad, y0 = Math.min(0, By) - pad, x1 = Math.max(0, Bx) + pad, y1 = Math.max(0, By) + pad;
+  let cs = Math.max(6, Math.min(30, D / 140)); while ((x1 - x0) * (y1 - y0) / (cs * cs) > 200000) cs *= 1.25;
+  const NX = Math.ceil((x1 - x0) / cs), NY = Math.ceil((y1 - y0) / cs), N = NX * NY;
+  const cell = (x, y) => { const i = Math.floor((x - x0) / cs), j = Math.floor((y - y0) / cs); return i < 0 || j < 0 || i >= NX || j >= NY ? -1 : j * NX + i; };
+  const ctr = i => [x0 + (i % NX + .5) * cs, y0 + ((i / NX) | 0) * cs + cs * .5];
+  const spd = { road: speedFor(m, 'road'), field: speedFor(m, 'field'), forest: speedFor(m, 'forest'), urban: speedFor(m, 'urban') };
+  const vmax = Math.max(spd.road, spd.field, spd.forest, spd.urban);
+  // roads drawn into the grid (a cell-centre test would miss most of a 7 m wide road)
+  const road = new Uint8Array(N), rref = new Int32Array(N).fill(-1), RS = [], G = RV.grids;
+  if (G?.roads) {
+    const s = a[0] + Math.min(y0, y1) / 111320, n = a[0] + Math.max(y0, y1) / 111320, w = a[1] + x0 / kx, e = a[1] + x1 / kx;
+    for (const r of G.roads.inBox(s, w, n, e)) for (let k = 0; k < r.pts.length - 1; k++) {
+      const p = r.pts[k], q = r.pts[k + 1], px = (p[1] - a[1]) * kx, py = (p[0] - a[0]) * 111320, qx = (q[1] - a[1]) * kx, qy = (q[0] - a[0]) * 111320;
+      const L = Math.hypot(qx - px, qy - py), st = Math.max(1, Math.ceil(L / (cs * .4))), ri = RS.push([px, py, qx, qy]) - 1;
+      for (let u = 0; u <= st; u++) { const c = cell(px + (qx - px) * u / st, py + (qy - py) * u / st); if (c >= 0) { road[c] = 1; rref[c] = ri; } }
+    }
+  }
+  // vehicles: every cell a building touches is closed (with a couple of metres to spare), and a cell is only open if
+  // its corners are clear of built-up areas too (a centre sample alone lets routes graze houses)
+  const blk = new Uint8Array(N), corner = veh ? new Uint8Array((NX + 1) * (NY + 1)) : null;
+  if (veh && G) {
+    const s = a[0] + y0 / 111320, n = a[0] + y1 / 111320, w = a[1] + x0 / kx, e = a[1] + x1 / kx;
+    for (const bd of [...(G.houses?.inBox(s, w, n, e) ?? []), ...(G.bld?.inBox(s, w, n, e) ?? [])]) {
+      if (!_bldUp(bd.ring)) continue;
+      let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      for (const q of bd.ring) { const qx = (q[1] - a[1]) * kx, qy = (q[0] - a[0]) * 111320; bx0 = Math.min(bx0, qx); bx1 = Math.max(bx1, qx); by0 = Math.min(by0, qy); by1 = Math.max(by1, qy); }
+      const i0 = Math.max(0, Math.floor((bx0 - 2.5 - x0) / cs)), i1 = Math.min(NX - 1, Math.floor((bx1 + 2.5 - x0) / cs)), j0 = Math.max(0, Math.floor((by0 - 2.5 - y0) / cs)), j1 = Math.min(NY - 1, Math.floor((by1 + 2.5 - y0) / cs));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) blk[j * NX + i] = 1;
+    }
+  }
+  const cornerUrban = (ci, cj) => { const k = cj * (NX + 1) + ci; if (!corner[k]) { const q = toLL(x0 + ci * cs, y0 + cj * cs); corner[k] = terrainAt(q) === 'urban' ? 2 : 1; } return corner[k] === 2; };
+  // seconds per metre in each cell, sampled when first needed (Infinity: impassable)
+  const cost = new Float32Array(N);
+  const cc = i => {
+    if (cost[i]) return cost[i];
+    const [cx, cy] = ctr(i), p = toLL(cx, cy); let c;
+    if (!pointInBoundary(p[0], p[1])) c = Infinity;
+    else {
+      const ter = terrainAt(p), ci = i % NX, cj = (i / NX) | 0;
+      if (veh && (ter === 'urban' || blk[i] || cornerUrban(ci, cj) || cornerUrban(ci + 1, cj) || cornerUrban(ci, cj + 1) || cornerUrban(ci + 1, cj + 1))) c = Infinity;   // vehicles stay out of built-up areas
+      else {
+        let v = road[i] ? spd.road : spd[ter] ?? spd.field;
+        const wt = waterAt(p); if (wt && !nearBridge(p)) v *= waterSpeedMult(wt, role);
+        c = v > 0 ? 1 / v : Infinity;
+      }
+    }
+    return cost[i] = c;
+  };
+  // fortification lines only where there are any
+  let forts = false;
+  if (typeof FG !== 'undefined') { fgPrep(); const s = a[0] + y0 / 111320, n = a[0] + y1 / 111320, w = a[1] + x0 / kx, e = a[1] + x1 / kx;
+    forts = FG.lines.some(l => l.bb[0] <= n && l.bb[2] >= s && l.bb[1] <= e && l.bb[3] >= w); }
+  const obst = (i, j) => {
+    if (!forts) return 0;
+    const [ax, ay] = ctr(i), [bx, by] = ctr(j), ob = _segObstacle(toLL(ax, ay), toLL(bx, by)); if (!ob) return 0;
+    const om = obstacleSpeedMult(ob, role); return om === 0 ? Infinity : 8 / (spd.field * om) - 8 / spd.field;
+  };
+  const si = cell(0, 0); let gi = cell(Bx, By);
+  if (si < 0 || gi < 0) return null;
+  // a goal that cannot be reached exactly (a house, a lake): the nearest place that can
+  let goalExact = true;
+  if (!isFinite(cc(gi))) {
+    goalExact = false; let best = -1, bd = Infinity; const gx = gi % NX, gy = (gi / NX) | 0;
+    for (let r = 1; r <= 14 && best < 0; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+      const x = gx + dx, y = gy + dy; if (x < 0 || y < 0 || x >= NX || y >= NY) continue;
+      const c = y * NX + x; if (isFinite(cc(c)) && dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = c; }
+    }
+    if (best < 0) return undefined; gi = best;
+  }
+  // A* (8-connected) with a turning cost; weighted a little for speed
+  const g = new Float32Array(N).fill(Infinity), par = new Int32Array(N).fill(-1), dir = new Int8Array(N).fill(-1), done = new Uint8Array(N);
+  const DX = [1, 1, 0, -1, -1, -1, 0, 1], DY = [0, 1, 1, 1, 0, -1, -1, -1], DL = DX.map((x, k) => Math.hypot(x, DY[k]) * cs);
+  const turnS = veh ? (PF_TURN[role] ?? 1) : role === 'artillery' ? 2.5 : .12;
+  const [gx, gy] = ctr(gi), hw = 1.15 / vmax;
+  const heap = [], hf = [];
+  const push = (i, f) => { heap.push(i); hf.push(f); let k = heap.length - 1; while (k) { const p = (k - 1) >> 1; if (hf[p] <= hf[k]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; [hf[p], hf[k]] = [hf[k], hf[p]]; k = p; } };
+  const pop = () => { const top = heap[0], li = heap.pop(), lf = hf.pop(); if (heap.length) { heap[0] = li; hf[0] = lf; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m2 = k; if (l < heap.length && hf[l] < hf[m2]) m2 = l; if (r < heap.length && hf[r] < hf[m2]) m2 = r; if (m2 === k) break; [heap[m2], heap[k]] = [heap[k], heap[m2]]; [hf[m2], hf[k]] = [hf[k], hf[m2]]; k = m2; } } return top; };
+  g[si] = 0; cost[si] = cost[si] && isFinite(cost[si]) ? cost[si] : (1 / Math.max(.1, spd.field));   // the start cell is always usable
+  push(si, 0);
+  let it = 0, found = false;
+  while (heap.length) {
+    const i = pop(); if (done[i]) continue; done[i] = 1;
+    if (i === gi) { found = true; break; }
+    if (++it > 150000) break;
+    const x = i % NX, y = (i / NX) | 0, ci = cc(i);
+    for (let k = 0; k < 8; k++) {
+      const nx = x + DX[k], ny = y + DY[k]; if (nx < 0 || ny < 0 || nx >= NX || ny >= NY) continue;
+      const j = ny * NX + nx; if (done[j]) continue;
+      const cj = cc(j); if (!isFinite(cj)) continue;
+      if (k & 1) { if (!isFinite(cc(y * NX + nx)) || !isFinite(cc(ny * NX + x))) continue; }   // no corner cutting past a blocked cell
+      let t = DL[k] * (ci + cj) / 2;
+      const ob = obst(i, j); if (!isFinite(ob)) continue; t += ob;
+      if (dir[i] >= 0 && dir[i] !== k) { const dd = Math.min(8 - Math.abs(dir[i] - k), Math.abs(dir[i] - k)); t += turnS * dd; }
+      const ng = g[i] + t;
+      if (ng < g[j]) { g[j] = ng; par[j] = i; dir[j] = k; const [jx, jy] = ctr(j); push(j, ng + Math.hypot(gx - jx, gy - jy) * hw); }
+    }
+  }
+  if (!found) return undefined;                                  // nothing in this box: the caller looks wider
+  const cells = []; for (let i = gi; i >= 0; i = par[i]) cells.push(i); cells.reverse();
+  // points in road cells sit on the road itself (a cell centre can be half a cell off it)
+  const P = cells.map(i => { const c = ctr(i), r = rref[i]; if (r < 0) return c; const [ax2, ay2, bx2, by2] = RS[r], dx = bx2 - ax2, dy = by2 - ay2, L2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((c[0] - ax2) * dx + (c[1] - ay2) * dy) / L2)); return [ax2 + dx * t, ay2 + dy * t]; });
+  P[0] = [0, 0]; if (goalExact) P[P.length - 1] = [Bx, By];
+  const gc = cells.map(i => g[i]);
+  // straight wherever straight is no slower (and passes everything a route must)
+  const segT = (p, q) => {
+    const L = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.max(1, Math.ceil(L / (cs * .45))); let t = 0;
+    for (let u = 0; u < n; u++) { const c = cell(p[0] + (q[0] - p[0]) * (u + .5) / n, p[1] + (q[1] - p[1]) * (u + .5) / n); if (c < 0) return Infinity; const v = cc(c); if (!isFinite(v)) return Infinity; t += v * L / n; }
+    if (forts) { const ob = _segObstacle(toLL(p[0], p[1]), toLL(q[0], q[1])); if (ob) { const om = obstacleSpeedMult(ob, role); if (om === 0) return Infinity; t += 8 / (spd.field * om) - 8 / spd.field; } }
+    return t;
+  };
+  const out = [P[0]]; let i = 0;
+  while (i < P.length - 1) {
+    let best = i + 1;
+    for (let j = Math.min(P.length - 1, i + 80); j > i + 1; j--) if (segT(P[i], P[j]) <= (gc[j] - gc[i]) * 1.02 + .5) { best = j; break; }
+    out.push(P[best]); i = best;
+  }
+  const route = out.map(([x, y]) => toLL(x, y)); route[0] = a; if (goalExact) route[route.length - 1] = b;
+  // the last word goes to the game's own movement model: never slower than going straight, when straight is possible
+  const tR = routeTime(m, route), tS = goalExact ? routeTime(m, [a, b]) : Infinity;
+  findRoute.last = { ms: performance.now() - t0, s: tR, straight: tS, cells: N, it };
+  if (!(tR < tS * .99)) return isFinite(tS) ? null : (isFinite(tR) ? route : null);
+  return route.length >= 2 ? route : null;
+}
+window.findRoute = findRoute;
+// seconds to move along R by the ground under it (Infinity where the unit cannot go)
+function routeTime(m, R) {
+  const veh = !!VEHICLE_ARMOR[m._role]; let t = 0;
+  for (let i = 0; i < R.length - 1; i++) {
+    const ob = _segObstacle(R[i], R[i + 1]);                                    // fortification lines on the way
+    if (ob) { const om = obstacleSpeedMult(ob, m._role); if (om === 0) return Infinity; t += 8 / (speedFor(m, 'field') * om) - 8 / speedFor(m, 'field'); }
+    const L = segMeters(R[i], R[i + 1]), n = Math.max(1, Math.ceil(L / 6));
+    for (let k = 0; k < n; k++) {
+      const q = [R[i][0] + (R[i + 1][0] - R[i][0]) * (k + .5) / n, R[i][1] + (R[i + 1][1] - R[i][1]) * (k + .5) / n], g = groundOf(q);
+      if (veh && (g === 'urban' || terrainAt(q) === 'urban')) return Infinity;
+      let v = speedFor(m, g); const wt = waterAt(q); if (wt && !nearBridge(q)) v *= waterSpeedMult(wt, m._role);
+      if (!(v > 0)) return Infinity; t += L / n / v;
+    }
+  }
+  return t;
+}
+window.routeTime = routeTime;
+
+// ═══ trees in the line of fire: a round that has to pass through woods may strike a trunk or a bough first. The
+// more woodland it crosses, the likelier (memoryless: each metre of trees has the same chance to stop it). Small
+// arms are stopped soonest; an autocannon round or HE shell goes off on a bough (a tree burst); a long-rod
+// penetrator punches through a lot of timber. The shooter's own treeline edge and the target's own cover don't count. ═══
+const TREE_LAM = { rifle: 16, mg: 18, ac: 26, acHE: 22, acAP: 32, tankHE: 26, tankAP: 70, rpg: 12 };
+const _fpCache = new Map();
+function forestRuns(a, b) {
+  const key = Math.round(a[0] * 2e4) + ',' + Math.round(a[1] * 2e4) + ',' + Math.round(b[0] * 2e4) + ',' + Math.round(b[1] * 2e4);
+  let r = _fpCache.get(key); if (r) return r;
+  const L = segMeters(a, b), step = L > 700 ? 4 : 2.5, n = Math.max(1, Math.floor(L / step)), runs = []; let cur = null;
+  for (let i = 1; i < n; i++) {
+    const t = i / n, f = terrainAt([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]) === 'forest', s = t * L;
+    if (f) { if (!cur) { cur = [s - step / 2, s + step / 2]; runs.push(cur); } else cur[1] = s + step / 2; } else cur = null;
+  }
+  if (runs[0] && runs[0][0] <= step * 1.5) runs[0][0] = Math.max(runs[0][0], 12);           // firing out of their own treeline
+  const last = runs[runs.length - 1]; if (last && last[1] >= L - step * 1.5) last[1] = Math.min(last[1], L - 6);
+  r = { L, runs: runs.filter(([s, e]) => e > s) };
+  _fpCache.set(key, r); if (_fpCache.size > 500) _fpCache.delete(_fpCache.keys().next().value);
+  return r;
+}
+function treeScreen(a, b, kind) { const lam = TREE_LAM[kind] ?? 20, { runs } = forestRuns(a, b); let m = 0; for (const [s, e] of runs) m += e - s; return Math.exp(-m / lam); }
+function treeStop(a, b, kind) {
+  const lam = TREE_LAM[kind] ?? 20, { L, runs } = forestRuns(a, b);
+  for (const [s, e] of runs) { const d = -lam * Math.log(1 - Math.random()); if (d < e - s) { const t = (s + d) / L; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; } }
+  return null;
+}
+window.treeScreen = treeScreen; window.treeStop = treeStop;
+// rounds that strike timber: splinters, a twig-snap; heavier rounds can bring the tree down
+function treeHitFx(ll, kind) {
+  const FX = GFX.FX; if (!FX || map.getZoom() < 15 || !nearView(ll)) return;
+  const big = kind !== 'rifle' && kind !== 'mg';
+  for (let i = 0; i < (big ? 7 : 2); i++) { const a = Math.random() * 6.28, s = (big ? 5 : 3) + Math.random() * 5; FX.emit({ t: 'debris', lat: ll.lat, lng: ll.lng, vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 5, r0: big ? .16 : .08, r1: .05, a0: .9, life: .35 + Math.random() * .3, minPx: 1.2 }); }
+  if (big) FX.emit({ t: 'dust', lat: ll.lat, lng: ll.lng, vx: 0, vy: 0, r0: .5, r1: 2.2, a0: .4, life: 1.4, wind: .5, rot: true, minPx: 3 });
+  if (Math.random() < (big ? .6 : .2)) SND.tick(ll);
+}
+window.treeHitFx = treeHitFx;
+
+// ═══ buildings: they take damage, burn and come down. Damage depends on the blast (or the round) and how much
+// building there is; shells landing on a roof do most. Stages: holes in the roof → part of it fallen in → a heap
+// of rubble with stumps of wall. Heavy hits can set a house on fire; a fire spreads through it over a few minutes
+// until it collapses. Occupants are hurt by direct hits and badly by a collapse. A building that is down no longer
+// blocks sight, fire or vehicles. Damage is kept in the shared world record, so everyone sees the same ruins. ═══
+const BLD = { st: new Map(), obj: new Map(), FIRE_RATE: .0025, FIRE_MAX: 420000 };
+function bldAll(s, w, n, e) { const G = RV.grids; if (!G) return []; return [...(G.houses?.inBox(s, w, n, e) ?? []), ...(G.bld?.inBox(s, w, n, e) ?? [])]; }
+function bldInfo(b) {
+  if (b._bi) return b._bi;
+  const r = b.ring; let la = 0, ln = 0; for (const p of r) { la += p[0]; ln += p[1]; } la /= r.length; ln /= r.length;
+  const area = Math.max(12, typeof polyAreaM2 === 'function' ? polyAreaM2(r) : 80);
+  return b._bi = { key: bldKey(r), c: [la, ln], area, S: Math.max(.5, Math.min(5, area / 90)), R: Math.sqrt(area) * .7 };
+}
+function bldByKey(key) {
+  if (BLD.obj.has(key)) return BLD.obj.get(key);
+  const m = /^b(-?\d+)_(-?\d+)$/.exec(key); if (!m) return null;
+  const la = +m[1] / 1e5, ln = +m[2] / 1e5, pad = .0003;
+  for (const b of bldAll(la - pad, ln - pad * 1.5, la + pad, ln + pad * 1.5)) if (bldKey(b.ring) === key) { BLD.obj.set(key, b); return b; }
+  return null;
+}
+// metres from p to the building (0 inside)
+function bldDist(b, p) {
+  if (pointInPolygon(p, b.ring)) return 0;
+  const kx = 111320 * Math.cos(p[0] * D2R), r = b.ring; let best = Infinity;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const ax = (r[j][1] - p[1]) * kx, ay = (r[j][0] - p[0]) * 111320, bx = (r[i][1] - p[1]) * kx, by = (r[i][0] - p[0]) * 111320;
+    const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+    best = Math.min(best, Math.hypot(ax + dx * t, ay + dy * t));
+  }
+  return best;
+}
+// damage right now: what the hits did plus what the fire has done since it started
+function bldD(r, now = Date.now()) { return r ? r.d + (r.f ? Math.min(.95, Math.max(0, now - r.f) / 1000 * BLD.FIRE_RATE) : 0) : 0; }
+const bldStage = D => D >= 1 ? 3 : D >= .6 ? 2 : D >= .2 ? 1 : D > 0 ? .5 : 0;
+const bldBurning = (r, now = Date.now()) => !!(r?.f && now - r.f < BLD.FIRE_MAX && bldD(r, now) < 1.15);
+function bldOccupants(b) {
+  const out = []; for (const u of allMarkers) if (!u._removed && isFoot(u) && pointInPolygon(markerPos(u), b.ring)) out.push(u);
+  return out;
+}
+function bldHurt(b, perSoldier, why, onlyMine) {
+  for (const u of bldOccupants(b)) {
+    if (onlyMine && !mine(u)) continue;
+    let cas = 0; for (let i = 0; i < Math.max(1, u._count ?? 1); i++) if (Math.random() < perSoldier) cas++;
+    if (!cas) continue;
+    const dead = damageUnit(u, Math.min(cas, u._count)); unitLog(u, `${why} — ${cas} casualt${cas > 1 ? 'ies' : 'y'}`);
+    if (!dead) fbSyncAnyUnit(u);
+  }
+}
+// a hit on building b: dmg in "whole building" units, at = where (holes go there)
+function bldDamage(b, dmg, at) {
+  if (!(dmg > .004)) return;
+  const I = bldInfo(b), now = Date.now(), r = BLD.st.get(I.key) ?? { d: 0, f: 0, h: [] }, D0 = bldD(r, now);
+  if (D0 >= 1.15) return;
+  BLD.obj.set(I.key, b);
+  r.d = Math.min(1.3, r.d + dmg);
+  if (at && dmg > .03 && r.h.length < 6) { const kx = 111320 * Math.cos(I.c[0] * D2R); r.h.push([Math.round((at[0] - I.c[0]) * 111320 * 10) / 10, Math.round((at[1] - I.c[1]) * kx * 10) / 10]); }
+  // a heavy blast inside a damaged house can start a fire (one in three — but the same one for everybody)
+  if (!r.f && dmg >= .12 && r.d >= .3 && r.d < 1 && rvHash(I.key.length * 977 + Math.round(r.d * 50), Math.round(I.c[1] * 1e4)) < .34) r.f = now;
+  r.ts = now; BLD.st.set(I.key, r);
+  const D1 = bldD(r, now);
+  // the people inside: hurt by a direct hit, crushed by a collapse
+  if (D1 >= 1 && D0 < 1) bldHurt(b, .38, 'Building collapsed on them');
+  else if (dmg >= .1) bldHurt(b, Math.min(.3, dmg * .35), 'Direct hit on their building');
+  bldApply(I.key, r, D0, true);
+  worldPut('bld', I.key, r);
+}
+function bldApply(key, r, D0, local) {
+  const b = bldByKey(key); if (!b) return;
+  const now = Date.now(), D1 = bldD(r, now), s0 = bldStage(D0), s1 = bldStage(D1);
+  if (D1 >= 1) _bldGone.add(key); else _bldGone.delete(key);
+  r._st = s1;
+  if (s1 !== s0 || local) bldRedraw(b, s1 === 3 || s0 === 3);
+  const I = bldInfo(b), ll = L.latLng(I.c[0], I.c[1]), fresh = local || now - (r.ts ?? 0) < 20000;
+  if (fresh && nearView(ll)) { if (s1 === 3 && s0 < 3) bldCollapseFx(b); else if (D1 > D0 + .02) bldHitFx(b, r); }
+}
+function bldRedraw(b, roofs) {
+  const I = bldInfo(b);
+  for (const key in BLD.layer._tiles) {
+    const t = BLD.layer._tiles[key], co = t.coords, W = 256 * 2 ** co.z, x = rvX(I.c[1], W) - co.x * 256, y = rvY(I.c[0], W) - co.y * 256, R = (I.R + 20) * W / (40075016.686 * Math.cos(I.c[0] * D2R));
+    if (x > -R && y > -R && x < 256 + R && y < 256 + R) rvQueue(() => { try { bldDrawTile(t.el, co); } catch (e) { console.warn('bld tile', e); } });
+  }
+  if (roofs && map.hasLayer(realisticLayer)) for (const key in realisticLayer._tiles) {
+    const t = realisticLayer._tiles[key], c = t.el, co = t.coords; if (!c?._rvCoords) continue;
+    const W = 256 * 2 ** co.z, x = rvX(I.c[1], W) - co.x * 256, y = rvY(I.c[0], W) - co.y * 256;
+    if (x > -RV_M - 60 && y > -RV_M - 60 && x < 256 + RV_M + 60 && y < 256 + RV_M + 60) { const dpr = c.width / 256; rvQueue(() => rvDrawTile(c, co, dpr)); }
+  }
+}
+// blasts: every explosion in the game (shells, mortars, FPV, cannon HE, grenades, RPGs)
+const BLAST = s => s <= 16 ? null : s <= 24 ? [.05, 3.5] : s <= 30 ? [.12, 5] : s <= 38 ? [.3, 7] : s <= 45 ? [.32, 9] : s <= 65 ? [.55, 13] : [.8, 18];
+function bldBlast(ll, sizePx) {
+  const bl = BLAST(sizePx ?? 60); if (!bl) return;
+  const [E, R] = bl, p = [ll.lat ?? ll[0], ll.lng ?? ll[1]], pad = (R + 30) / 111320;
+  for (const b of bldAll(p[0] - pad, p[1] - pad * 1.5, p[0] + pad, p[1] + pad * 1.5)) {
+    const d = bldDist(b, p); if (d > R) continue;
+    const k = d === 0 ? 1 : .7 * Math.pow(1 - d / R, 2);
+    bldDamage(b, E * k / bldInfo(b).S, d < 4 ? p : null);
+  }
+}
+{ const base = showExplosion; showExplosion = function (ll, sizePx) { base.apply(this, arguments); try { bldBlast(ll, sizePx); } catch (e) { console.warn('bld blast', e); } }; }
+// armour-piercing and cannon rounds striking a wall
+{ const base = BAL.impact;
+  BAL.impact = function (o) {
+    base.apply(this, arguments);
+    try { if (o && (o.kind === 'tankAP' || (o.kind === 'ac' && o.impact === 'dirt'))) {
+      const p = o.to, pad = 4 / 111320;
+      for (const b of bldAll(p[0] - pad, p[1] - pad * 1.5, p[0] + pad, p[1] + pad * 1.5)) if (bldDist(b, p) < 1.5) { bldDamage(b, (o.kind === 'tankAP' ? .09 : .012) / bldInfo(b).S, p); break; }
+    } } catch (e) {}
+  }; }
+// fires: spread through the house; when it has burnt through, the roof comes down
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, r] of BLD.st) {
+    if (!r.f) continue;
+    const D = bldD(r, now), st = bldStage(D), b = bldByKey(key); if (!b) continue;
+    if (r._st !== st) { const prev = r._st; r._st = st; if (prev != null) { bldApply(key, r, prev === 3 ? 1 : prev === 2 ? .6 : prev === 1 ? .2 : 0, false); if (st === 3) bldHurt(b, .3, 'Burning building collapsed', true); } }
+  }
+}, 2000);
+setInterval(() => {                                      // flames and smoke from burning buildings in view
+  if (!GFX.FX || map.getZoom() < 14) return;
+  const now = Date.now(), vb = map.getBounds().pad(.15);
+  for (const [key, r] of BLD.st) {
+    if (!bldBurning(r, now)) continue;
+    const b = bldByKey(key); if (!b) continue; const I = bldInfo(b); if (!vb.contains(I.c)) continue;
+    const D = bldD(r, now), q = Math.min(1, .4 + D), rr = Math.sqrt(I.area) * .35;
+    const at = () => llAdd(I.c, (Math.random() - .5) * rr * 2, (Math.random() - .5) * rr * 2);
+    for (let i = 0; i < 1 + q * 2; i++) { const p = at(); GFX.FX.emit({ t: 'fire', lat: p[0], lng: p[1], vx: 0, vy: 0, r0: .7, r1: 1.6 + q, a0: .8, life: .5 + Math.random() * .4, add: true, minPx: 3 }); }
+    const p = at(); GFX.FX.emit({ t: 'black', lat: p[0], lng: p[1], vx: (Math.random() - .5), vy: (Math.random() - .5), r0: 1.5, r1: 7 + rr, a0: .45, life: 7 + Math.random() * 3, wind: 1.1, rot: true, spin: .2, minPx: 4 });
+  }
+}, 380);
+function bldHitFx(b, r) {
+  const FX = GFX.FX; if (!FX || map.getZoom() < 15) return; const I = bldInfo(b);
+  for (let i = 0; i < 4; i++) { const p = llAdd(I.c, (Math.random() - .5) * I.R, (Math.random() - .5) * I.R); FX.emit({ t: 'dust', lat: p[0], lng: p[1], vx: (Math.random() - .5) * 2, vy: (Math.random() - .5) * 2, r0: 1, r1: 4, a0: .55, life: 3, wind: .6, rot: true, minPx: 3 }); }
+  for (let i = 0; i < 8; i++) { const a = Math.random() * 6.28, s = 4 + Math.random() * 8; FX.emit({ t: 'debris', lat: I.c[0], lng: I.c[1], vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 3.5, r0: .22, r1: .12, a0: 1, life: .7 + Math.random() * .5, minPx: 1.5 }); }
+}
+// the collapse: walls go, the roof drops, a cloud of brick dust rolls out and drifts off; debris flies
+function bldCollapseFx(b) {
+  const FX = GFX.FX, I = bldInfo(b), ll = L.latLng(I.c[0], I.c[1]);
+  if (FX && map.getZoom() >= 14) {
+    const n = Math.min(46, 14 + I.area / 7), rr = Math.sqrt(I.area) * .5;
+    for (let i = 0; i < n; i++) {
+      const dx = (Math.random() - .5) * rr * 2, dy = (Math.random() - .5) * rr * 2, p = llAdd(I.c, dy, dx), out = 1.5 + Math.random() * 3.5, a = Math.atan2(dy, dx) + (Math.random() - .5);
+      FX.emit({ t: 'dust', lat: p[0], lng: p[1], vx: Math.cos(a) * out, vy: Math.sin(a) * out, drag: .9, r0: 1.4 + Math.random(), r1: 6 + Math.random() * 6, a0: .75, life: 6 + Math.random() * 5, fade: 1.6, wind: .7, rot: true, spin: .15, minPx: 4 });
+    }
+    for (let i = 0; i < 6; i++) { const p = llAdd(I.c, (Math.random() - .5) * rr, (Math.random() - .5) * rr); FX.emit({ t: 'smoke', lat: p[0], lng: p[1], vx: 0, vy: 0, r0: 3, r1: 12 + rr, a0: .5, life: 12, wind: 1, rot: true, minPx: 5 }); }
+    for (let i = 0; i < 30; i++) { const a = Math.random() * 6.28, s = 5 + Math.random() * 12; FX.emit({ t: 'debris', lat: I.c[0], lng: I.c[1], vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 2.6, r0: .3 + Math.random() * .2, r1: .15, a0: 1, life: .9 + Math.random() * .7, minPx: 1.5 }); }
+  }
+  // the sound of it: a deep crunch, then brick and timber settling for a couple of seconds
+  voice(ll, .9, (c, o, t) => {
+    tone(c, o, t, { f: 60, f2: 24, d: 1.4, vol: 1 }); nz(c, o, t, { f: 900, f2: 120, d: 2.2, a: .03, vol: .9 });
+    for (let i = 0; i < 16; i++) nz(c, o, t + .1 + Math.random() * 2.2, { type: 'bandpass', f: vary(1400, .6), q: 1.5, d: .05 + Math.random() * .12, vol: .25 + Math.random() * .3 });
+    return 3;
+  }, 'collapse');
+}
+// ── drawing: holes, the fallen-in part, rubble — on a layer over every map style ──
+map.createPane('gfxBld'); Object.assign(map.getPane('gfxBld').style, { zIndex: 253, pointerEvents: 'none' });
+const RUBBLE = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = seeded(77123);
+  g.fillStyle = '#6f675c'; g.fillRect(0, 0, 128, 128);
+  const cols = ['#8d8476', '#5b544b', '#a39a8b', '#7b4636', '#934f3a', '#3c3731', '#b8ae9c', '#59605f', '#2c2722'];
+  for (let i = 0; i < 1400; i++) { g.fillStyle = cols[(r() * cols.length) | 0]; g.globalAlpha = .5 + r() * .5; const s = 1 + r() * 4.5; g.save(); g.translate(r() * 128, r() * 128); g.rotate(r() * 3); g.fillRect(-s / 2, -s * .35, s, s * .7); g.restore(); }
+  g.globalAlpha = 1; return c; })();
+function bldDrawTile(c, co) {
+  const z = co.z, W = 256 * 2 ** z, ox = co.x * 256, oy = co.y * 256, M = 40;
+  const n = rvLat(oy - M, W), s = rvLat(oy + 256 + M, W), w = rvLng(ox - M, W), e = rvLng(ox + 256 + M, W), now = Date.now();
+  const items = [];
+  for (const [key, r] of BLD.st) { const D = bldD(r, now); if (D <= 0) continue; const b = bldByKey(key); if (!b) continue; const I = bldInfo(b);
+    const mg = (I.R + 14) / 111320; if (I.c[0] < s - mg || I.c[0] > n + mg || I.c[1] < w - mg * 1.5 || I.c[1] > e + mg * 1.5) continue; items.push([b, r, D]); }
+  const dpr = window._hiDpi === false ? 1 : Math.min(matchMedia('(pointer: coarse)').matches ? 1 : 2, devicePixelRatio || 1);
+  if (!items.length) { if (c.width !== 1) c.width = c.height = 1; return; }
+  c.width = c.height = 256 * dpr; const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const k = W / (40075016.686 * Math.cos((n + s) / 2 * D2R));
+  for (const [b, r, D] of items) bldDraw(g, b, r, D, k, W, ox, oy, z);
+}
+function bldDraw(g, b, r, D, k, W, ox, oy, z) {
+  const I = bldInfo(b), P = b.ring.map(p => [rvX(p[1], W) - ox, rvY(p[0], W) - oy]), rnd = seeded(hashStr(I.key) + 17);
+  const path = (Q = P) => { g.beginPath(); Q.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath(); };
+  const C = [rvX(I.c[1], W) - ox, rvY(I.c[0], W) - oy], stage = bldStage(D), burn = bldBurning(r);
+  const pat = () => { const p = g.createPattern(RUBBLE, 'repeat'), sc = Math.max(.2, k * .07); p.setTransform(new DOMMatrix().translateSelf(-ox % 128, -oy % 128).scaleSelf(sc)); return p; };
+  const scorch = (x, y, rad, a) => { const gr = g.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, `rgba(14,11,8,${a})`); gr.addColorStop(1, 'rgba(14,11,8,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill(); };
+  const hp = I.c, kx = Math.cos(hp[0] * D2R);
+  const holes = (r.h?.length ? r.h : [[0, 0]]).map(([dn, de]) => [C[0] + de * k, C[1] - dn * k]);
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  if (stage === 3) {
+    // rubble heap: spilt past the old walls (more on the far side of the blast), stumps of wall, timber, soot
+    const sp = 1.7 * k;
+    g.save(); path(); g.lineWidth = sp * 2; g.strokeStyle = pat(); g.globalAlpha = .92; g.stroke(); g.fillStyle = pat(); g.fill(); g.restore();
+    g.save(); path(); g.lineWidth = sp * 2; g.strokeStyle = 'rgba(30,26,20,.25)'; g.stroke(); g.restore();
+    g.save(); path(); g.clip();
+    for (let i = 0; i < 3; i++) scorch(C[0] + (rnd() - .5) * Math.sqrt(I.area) * k * .6, C[1] + (rnd() - .5) * Math.sqrt(I.area) * k * .6, (2 + rnd() * 3) * k, burn ? .65 : .45);
+    g.restore();
+    // wall stumps: broken lengths along each wall, a little height (shadow to the south-east)
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const a = P[j], c2 = P[i], L = Math.hypot(c2[0] - a[0], c2[1] - a[1]); if (L < 1) continue;
+      let t = rnd() * .25;
+      while (t < 1) { const len = (.12 + rnd() * .35), t1 = Math.min(1, t + len);
+        if (rnd() < .62) { const x0 = a[0] + (c2[0] - a[0]) * t, y0 = a[1] + (c2[1] - a[1]) * t, x1 = a[0] + (c2[0] - a[0]) * t1, y1 = a[1] + (c2[1] - a[1]) * t1, hgt = (.4 + rnd() * 1.6) * k * .5;
+          g.lineWidth = Math.max(1, .38 * k); g.strokeStyle = 'rgba(12,10,8,.35)'; g.beginPath(); g.moveTo(x0 + hgt * .55, y0 + hgt * .8); g.lineTo(x1 + hgt * .55, y1 + hgt * .8); g.stroke();
+          g.strokeStyle = rnd() < .5 ? '#bdb3a1' : '#9b5d47'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+        t = t1 + .05 + rnd() * .2; }
+    }
+    // chunks of masonry, roof sheets and beams lying about
+    const n2 = Math.min(140, (I.area / 6) | 0), R2 = Math.sqrt(I.area) * k * .62;
+    for (let i = 0; i < n2; i++) {
+      const x = C[0] + (rnd() - .5) * R2 * 2.2, y = C[1] + (rnd() - .5) * R2 * 2.2, s = (.25 + rnd() * .8) * k;
+      g.save(); g.translate(x, y); g.rotate(rnd() * 3.14);
+      if (rnd() < .18) { g.fillStyle = '#3d2c1e'; g.fillRect(-s * 1.6, -s * .12, s * 3.2, Math.max(.8, s * .24)); }       // beam
+      else { g.fillStyle = ['#a0978a', '#7d4a39', '#5f5a52', '#c3baa8', '#8a8f8c'][(rnd() * 5) | 0]; g.fillRect(-s / 2, -s * .35, s, s * .7); }
+      g.restore();
+    }
+    if (burn) for (let i = 0; i < 10; i++) { g.fillStyle = `rgba(255,${120 + rnd() * 80 | 0},40,${.5 + rnd() * .4})`; g.beginPath(); g.arc(C[0] + (rnd() - .5) * R2 * 1.4, C[1] + (rnd() - .5) * R2 * 1.4, Math.max(.8, .25 * k), 0, 7); g.fill(); }
+    return;
+  }
+  // debris thrown out around the walls by the hits
+  { const n3 = Math.min(60, (D * 60) | 0); for (let i = 0; i < n3; i++) { const h = holes[i % holes.length], a = rnd() * 6.28, d = (1 + rnd() * 5) * k, s = (.15 + rnd() * .35) * k;
+      g.fillStyle = ['#8d8476', '#7b4636', '#5b544b', '#a39a8b'][(rnd() * 4) | 0]; g.globalAlpha = .85; g.fillRect(h[0] + Math.cos(a) * d - s / 2, h[1] + Math.sin(a) * d - s / 2, s, s * .7); } g.globalAlpha = 1; }
+  g.save(); path(); g.clip();
+  if (stage === 2) {
+    // part of the roof has fallen in: everything past a ragged line across the building
+    const ang = b.ang ?? 0, ux = Math.cos(ang), uy = Math.sin(ang), fr = .3 + rnd() * .3, side = rnd() < .5 ? 1 : -1;
+    let u0 = Infinity, u1 = -Infinity; for (const p of P) { const u = (p[0] - C[0]) * ux + (p[1] - C[1]) * uy; u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
+    const cut = side > 0 ? u1 - (u1 - u0) * fr : u0 + (u1 - u0) * fr, big = (u1 - u0) * 3 + 40, vx = -uy, vy = ux, edge = [];
+    for (let i = -6; i <= 6; i++) { const v = i / 6 * big / 2, j = (rnd() - .5) * 1.4 * k; edge.push([C[0] + ux * (cut + j) + vx * v, C[1] + uy * (cut + j) + vy * v]); }
+    const far = side * big;
+    g.beginPath(); edge.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]));
+    g.lineTo(edge[edge.length - 1][0] + ux * far, edge[edge.length - 1][1] + uy * far); g.lineTo(edge[0][0] + ux * far, edge[0][1] + uy * far); g.closePath();
+    g.save(); g.clip(); g.fillStyle = '#2a241d'; g.fillRect(-500, -500, 1300, 1300); g.globalAlpha = .75; g.fillStyle = pat(); g.fillRect(-500, -500, 1300, 1300); g.globalAlpha = 1;
+    scorch(C[0] + ux * (cut + side * (u1 - u0) * fr * .5), C[1] + uy * (cut + side * (u1 - u0) * fr * .5), (u1 - u0) * fr * .9, .55); g.restore();
+    // the broken edge, rafters sticking out over the hole
+    g.strokeStyle = 'rgba(20,15,10,.8)'; g.lineWidth = Math.max(1, .25 * k); g.beginPath(); edge.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke();
+    g.strokeStyle = '#4a3726'; g.lineWidth = Math.max(.8, .15 * k);
+    for (let i = 1; i < edge.length - 1; i += 1 + (rnd() * 2 | 0)) { const p = edge[i], l = (.6 + rnd() * 1.5) * k * side; g.beginPath(); g.moveTo(p[0] - ux * l * .3, p[1] - uy * l * .3); g.lineTo(p[0] + ux * l, p[1] + uy * l); g.stroke(); }
+  }
+  if (stage >= 1) for (const [x, y] of holes) {
+    // a hole punched through the roof: torn edge, the dark inside, a lighter rim of broken tiles / sheet, soot
+    const rad = (.5 + Math.min(1.4, D * 2.2)) * k * (.8 + rnd() * .5), N = 17, pts = [], ang = b.ang ?? 0;
+    for (let i = 0; i < N; i++) { const a = i / N * 6.283 + (rnd() - .5) * .25, rr = rad * (i % 2 ? .5 + rnd() * .35 : .75 + rnd() * .5); pts.push([x + Math.cos(a) * rr, y + Math.sin(a) * rr]); }
+    scorch(x, y, rad * 2.4, .42);
+    // loose roofing knocked out around the hole
+    for (let i = 0; i < 14; i++) { const a = rnd() * 6.28, d = rad * (1 + rnd() * 1.3), s2 = (.2 + rnd() * .35) * k;
+      g.save(); g.translate(x + Math.cos(a) * d, y + Math.sin(a) * d); g.rotate(ang + (rnd() - .5) * 1.2); g.fillStyle = rnd() < .5 ? 'rgba(20,16,12,.55)' : 'rgba(150,135,110,.45)'; g.fillRect(-s2 / 2, -s2 * .3, s2, s2 * .6); g.restore(); }
+    path(pts); g.fillStyle = '#120e0a'; g.fill();
+    // the rafters and battens still spanning it
+    g.save(); path(pts); g.clip(); g.strokeStyle = '#5a412a'; g.lineWidth = Math.max(.8, .13 * k);
+    const ux = Math.cos(ang), uy = Math.sin(ang);
+    for (let i = -2; i <= 2; i++) { if (rnd() < .35) continue; const o = i * .6 * k + (rnd() - .5) * .2 * k; g.beginPath(); g.moveTo(x - uy * o - ux * rad * 1.5, y + ux * o - uy * rad * 1.5); g.lineTo(x - uy * o + ux * rad * 1.5, y + ux * o + uy * rad * 1.5); g.stroke(); }
+    g.restore();
+    g.lineWidth = Math.max(.6, .07 * k); g.strokeStyle = 'rgba(40,30,22,.9)'; path(pts); g.stroke();
+  } else for (const [x, y] of holes) scorch(x, y, 1.6 * k, .3);                                // scorch and chipped plaster only
+  if (burn) { g.fillStyle = 'rgba(10,8,6,.35)'; g.fillRect(-50, -50, 400, 400); }
+  g.restore();
+  // the walls of a gutted building stand out darker
+  if (stage >= 2) { path(); g.lineWidth = Math.max(1, .3 * k); g.strokeStyle = 'rgba(25,20,15,.55)'; g.stroke(); }
+}
+const BldLayer = L.GridLayer.extend({
+  createTile(coords, done) {
+    const c = document.createElement('canvas'); c.width = c.height = 1; c.style.width = c.style.height = '256px';
+    if (!BLD.st.size) { setTimeout(() => done(null, c), 0); return c; }
+    rvQueue(() => { try { bldDrawTile(c, coords); } catch (e) { console.warn('bld tile', e); } done(null, c); });
+    return c;
+  },
+});
+BLD.layer = new BldLayer({ pane: 'gfxBld', minZoom: 14, maxZoom: 22, updateWhenZooming: false, keepBuffer: 2 }).addTo(map);
+// when the building index is rebuilt (terrain arriving, map style change) the damage is attached again
+setInterval(() => { if (!RV.grids || RV.grids === BLD._g) return; const first = !BLD._g; BLD._g = RV.grids; if (first && !BLD.st.size) return;
+  BLD.obj.clear(); for (const [k, r] of BLD.st) bldApply(k, r, 0, false); }, 1500);
+GFX.bld = BLD; GFX.bldDamage = bldDamage; GFX.bldAll = bldAll; GFX.bldInfo = bldInfo; GFX.bldD = bldD;
+
+// ═══ the shared world record: track marks, craters and felled trees, wrecks and building damage outlive the page
+// and are the same for every player — someone opening the game later sees what happened before. Firebase when the
+// game is online (each client writes what it caused; tracks by the vehicle's owner), the browser's storage otherwise. ═══
+const WORLD = { mode: null, seen: new Set(), join: Date.now(), trk: new Map(), local: { trk: [], imp: [], wrk: [], bld: {} } };
+const WKEEP = { trk: 12 * 3600e3, imp: 24 * 3600e3, wrk: 24 * 3600e3 };
+const WPATH = { trk: 'w_trk', imp: 'w_imp', wrk: 'w_wrk', bld: 'w_bld' };
+function worldPut(kind, key, rec) {
+  if (!WORLD.mode) { (WORLD.pend ??= []).push([kind, key, rec]); return; }
+  if (WORLD.mode === 'fb') {
+    if (kind === 'bld') {
+      const mine = { d: rec.d, f: rec.f || 0, h: (rec.h ?? []).map(x => x.join(',')).join(';'), ts: rec.ts ?? Date.now() };
+      _fbDb.ref(WPATH.bld + '/' + key).transaction(cur => {
+        if (!cur) return mine;
+        const hs = new Set([...(cur.h ? cur.h.split(';') : []), ...(mine.h ? mine.h.split(';') : [])]);
+        return { d: Math.max(cur.d ?? 0, mine.d), f: cur.f && mine.f ? Math.min(cur.f, mine.f) : (cur.f || mine.f || 0), h: [...hs].slice(0, 6).join(';'), ts: Math.max(cur.ts ?? 0, mine.ts) };
+      }).catch(() => {});
+    } else { const ref = _fbDb.ref(WPATH[kind]).push(); WORLD.seen.add(ref.key); ref.set({ ...rec, ts: rec.ts ?? Date.now() }).catch(() => {}); }
+  } else {
+    const L0 = WORLD.local;
+    if (kind === 'bld') L0.bld[key] = { d: rec.d, f: rec.f || 0, h: rec.h ?? [], ts: rec.ts ?? Date.now() };
+    else { L0[kind].push({ ...rec, ts: rec.ts ?? Date.now() }); const cap = { trk: 900, imp: 600, wrk: 60 }[kind]; if (L0[kind].length > cap) L0[kind].splice(0, L0[kind].length - cap); }
+    WORLD.dirty = true;
+  }
+}
+// applying records (from storage, or written by another player)
+const _trkPush = Array.prototype.push;
+function wTrk(rec) {
+  const pts = String(rec.p || '').split(';').map(s => s.split(',').map(Number)).filter(p => p.length >= 2 && isFinite(p[0]));
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    _trkPush.call(TRKS(), { a: [a[0], a[1]], b: [b[0], b[1]], w: rec.w, g: rec.g, tyre: !!rec.ty, k: (b[2] ?? 10) / 10, t: rec.ts ?? Date.now() });
+  }
+  const S = TRKS(); if (S.length > 9000) S.splice(0, S.length - 9000);
+}
+const TRKS = () => GFX.tracks.segs;
+function wImp(rec) { if (typeof rvAddImpact === 'function') rvAddImpact(L.latLng(rec.la, rec.ln), null, { lat: rec.la, lng: rec.ln, r: rec.r, kill: rec.k, p: rec.p, sd: rec.sd }); }
+function wWrk(rec) { GFX.makeWreck?.({ lat: rec.la, lng: rec.ln, hdg: rec.h ?? 0, tur: rec.tu, role: rec.ro, side: rec.si, cook: !!rec.c, u: rec.u, old: true }); }
+function wBld(key, v) {
+  if (!v) return;
+  const h = Array.isArray(v.h) ? v.h : String(v.h || '').split(';').filter(Boolean).map(s => s.split(',').map(Number));
+  const cur = BLD.st.get(key), D0 = bldD(cur);
+  const r = cur ?? { d: 0, f: 0, h: [] };
+  r.d = Math.max(r.d, v.d ?? 0); if (v.f && (!r.f || v.f < r.f)) r.f = v.f; r.h = h.length ? h : r.h; r.ts = v.ts ?? r.ts;
+  BLD.st.set(key, r); bldApply(key, r, D0, false);
+}
+// track recorder: the owner of each vehicle keeps a thinned copy of its marks (a point every ~4 m or at a bend)
+{ const segs = GFX.tracks.segs;
+  segs.push = function (...items) {
+    for (const s of items) try { if (s.u && (s.sd === userSide || _adminAuthed)) trkRec(s); } catch (e) {}
+    return _trkPush.apply(this, items);
+  }; }
+function trkRec(s) {
+  let r = WORLD.trk.get(s.u);
+  const k = Math.round((s.k ?? 1) * 10), q = p => [Math.round(p[0] * 1e6) / 1e6, Math.round(p[1] * 1e6) / 1e6];
+  if (r && segMeters(r.lastB, s.a) > .8) { trkFlush(s.u); r = null; }
+  if (!r) { r = { pts: [[...q(s.a), k]], w: s.w, g: s.g, ty: s.tyre ? 1 : 0, t0: Date.now(), lastB: s.b, hd: null }; WORLD.trk.set(s.u, r); }
+  const lp = r.pts[r.pts.length - 1], d = segMeters(lp, s.b), hd = bearingDeg(lp, s.b);
+  if (d >= 4 || (d >= 1.5 && r.hd != null && Math.abs(wrap180(hd - r.hd)) > 7) || k !== lp[2]) { r.pts.push([...q(s.b), k]); r.hd = hd; }
+  r.lastB = s.b;
+  if (r.pts.length >= 40 || Date.now() - r.t0 > 9000) trkFlush(s.u, true);
+}
+function trkFlush(u, keep) {
+  const r = WORLD.trk.get(u); if (!r) return;
+  const lb = r.lastB, lp = r.pts[r.pts.length - 1];
+  if (segMeters(lp, lb) > .5) r.pts.push([Math.round(lb[0] * 1e6) / 1e6, Math.round(lb[1] * 1e6) / 1e6, lp[2]]);
+  if (r.pts.length >= 2) worldPut('trk', null, { u, w: r.w, g: r.g, ty: r.ty, p: r.pts.map(p => p.join(',')).join(';') });
+  if (keep) { const last = r.pts[r.pts.length - 1]; r.pts = [last]; r.t0 = Date.now(); } else WORLD.trk.delete(u);
+}
+setInterval(() => { for (const u of [...WORLD.trk.keys()]) { const r = WORLD.trk.get(u); if (r && Date.now() - r.t0 > 6000 && r.pts.length > 1) trkFlush(u, true); } }, 3000);
+// craters and felled trees, wrecks: whoever made them records them
+window.onRvImpact = im => worldPut('imp', null, { la: Math.round(im.lat * 1e6) / 1e6, ln: Math.round(im.lng * 1e6) / 1e6, r: im.r, k: im.kill, p: im.p, sd: im.sd });
+window.onWreck = o => worldPut('wrk', null, { la: Math.round(o.lat * 1e6) / 1e6, ln: Math.round(o.lng * 1e6) / 1e6, h: Math.round(o.hdg ?? 0), tu: o.tur != null ? Math.round(o.tur) : null, ro: o.role, si: o.side, c: o.cook ? 1 : 0, u: o.u ?? null });
+// push ids carry their time: an id for "time t" lets old records be found and trimmed without an index
+const PUSH_CH = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
+const keyAt = t => { let s = ''; for (let i = 0; i < 8; i++) { s = PUSH_CH.charAt(t % 64) + s; t = Math.floor(t / 64); } return s; };
+function worldLoadFb() {
+  WORLD.mode = 'fb';
+  const since = Date.now() - 1, apply = (kind, rec, key) => { if (WORLD.seen.has(key)) return; WORLD.seen.add(key); if ((rec.ts ?? 0) < GLOBAL_RESET_TS_W()) return;
+    if (kind === 'trk') wTrk(rec); else if (kind === 'imp') wImp(rec); else wWrk(rec); };
+  let pending = 3;
+  const fin = () => { if (--pending) return; GFX.tracks.layer.redraw(); };
+  for (const [kind, lim] of [['trk', 900], ['imp', 600], ['wrk', 60]]) {
+    _fbDb.ref(WPATH[kind]).orderByKey().startAt(keyAt(Date.now() - WKEEP[kind])).limitToLast(lim).once('value', snap => {
+      snap.forEach(ch => { try { apply(kind, ch.val() || {}, ch.key); } catch (e) {} }); fin();
+      // later records by other players (tracks: only of vehicles this client did not see moving itself)
+      _fbDb.ref(WPATH[kind]).orderByKey().startAt(keyAt(since)).on('child_added', ch => {
+        const v = ch.val() || {}; if (WORLD.seen.has(ch.key)) return;
+        if (kind === 'trk' && allMarkers.some(m => m._uid === v.u && (m._side === userSide || _adminAuthed || m.getElement()?.style.display !== 'none'))) { WORLD.seen.add(ch.key); return; }
+        apply(kind, v, ch.key); if (kind === 'trk') GFX.tracks.layer.redraw();
+      });
+    }, () => fin());
+  }
+  _fbDb.ref(WPATH.bld).on('child_added', ch => wBld(ch.key, ch.val()));
+  _fbDb.ref(WPATH.bld).on('child_changed', ch => wBld(ch.key, ch.val()));
+  // trim what has aged out (one client does it now and then)
+  setTimeout(() => { for (const kind of ['trk', 'imp', 'wrk']) _fbDb.ref(WPATH[kind]).orderByKey().endAt(keyAt(Date.now() - WKEEP[kind])).limitToFirst(400).once('value', s => { const up = {}; s.forEach(ch => { up[ch.key] = null; }); if (Object.keys(up).length) _fbDb.ref(WPATH[kind]).update(up).catch(() => {}); }); }, 40000 + Math.random() * 60000);
+  for (const [k, key, rec] of WORLD.pend ?? []) worldPut(k, key, rec); WORLD.pend = null;
+}
+function worldLoadLocal() {
+  WORLD.mode = 'local';
+  try { const d = JSON.parse(localStorage.getItem('world_v1') || 'null'); if (d && (d.at ?? 0) >= GLOBAL_RESET_TS_W()) {
+    const cut = k => (d[k] ?? []).filter(r => Date.now() - (r.ts ?? 0) < WKEEP[k]);
+    WORLD.local = { trk: cut('trk'), imp: cut('imp'), wrk: cut('wrk'), bld: d.bld ?? {} };
+    for (const r of WORLD.local.trk) wTrk(r); for (const r of WORLD.local.imp) wImp(r); for (const r of WORLD.local.wrk) wWrk(r);
+    for (const key in WORLD.local.bld) wBld(key, WORLD.local.bld[key]);
+    GFX.tracks.layer.redraw();
+  } } catch (e) { console.warn('world load', e); }
+  for (const [k, key, rec] of WORLD.pend ?? []) worldPut(k, key, rec); WORLD.pend = null;
+  const save = () => { if (!WORLD.dirty) return; WORLD.dirty = false; for (const u of [...WORLD.trk.keys()]) trkFlush(u, true);
+    try { localStorage.setItem('world_v1', JSON.stringify({ ...WORLD.local, at: Date.now() })); } catch (e) { WORLD.local.trk.splice(0, WORLD.local.trk.length >> 1); } };
+  setInterval(save, 8000); addEventListener('pagehide', () => { WORLD.dirty = true; save(); });
+}
+const GLOBAL_RESET_TS_W = () => window.GLOBAL_RESET_TS_V ?? 0;
+// start once the map data (buildings, woods) is in and the player is in the game; Firebase if it connects
+{ const t0 = Date.now(), iv = setInterval(() => {
+  // the village houses are generated once the terrain is in: building damage needs them to attach to
+  if (!RV.grids || (!userSide && !_adminAuthed) || (!terrainPolys.length && Date.now() - t0 < 30000)) return;
+  if (typeof _fbDb !== 'undefined' && _fbDb) { clearInterval(iv); worldLoadFb(); }
+  else if (Date.now() - t0 > 20000 || (localStorage.getItem('tactical_map_firebase') === '{}' && Date.now() - t0 > 1500)) { clearInterval(iv); worldLoadLocal(); }
+}, 500); }
+GFX.world = WORLD;
+
+// ═══ the whole unit survives a reload: besides what the live record carries (position, route, strength, ammo,
+// damage), each unit's full state — soldiers with their ammunition and grenades, passengers, morale, stamina, pace,
+// standing orders, cooldowns — is kept in a second record and put back when the game loads. ═══
+const UX = { restored: {}, last: new Map() };
+function uxRecord(m) {
+  return { so: m._soldiers ? m._soldiers.map(({ id, ...s }) => ({ ...s, ammo: Math.round((s.ammo ?? 0) * 1000) / 1000 })) : null,
+    ma: m._maxAmmo ?? null, am: m._ammo ?? null, dr: m._drones ?? null, mb: m._mavicBattery != null ? Math.round(m._mavicBattery) : null,
+    fc: m._fpvCooldownUntil || 0, fr: m._fpvReadyAt || 0, mc: m._mavicCooldownUntil || 0, fd: m._fortDamage ?? 0, at: m._ammoType ?? null, fm: m._fireMode ?? null,
+    px: m._passengers?.length ? m._passengers.map(p => ({ ...p, soldiers: p.soldiers?.map(({ id, ...s }) => s) ?? null })) : null,
+    mo: m._mor != null ? Math.round(m._mor * 10) / 10 : null, sta: m._stamina != null ? Math.round(m._stamina * 100) / 100 : null, pa: m._pace ?? null,
+    co: m._conds && Object.keys(m._conds).length ? m._conds : null, tq: m._taskQueue?.length ? m._taskQueue.map(t => [t.latlng.lat ?? t.latlng[0], t.latlng.lng ?? t.latlng[1]]) : null,
+    pr: m._patrolRoute ?? null, cr: m._convoyRoute ?? null, rp: m._repair ?? null, ab: m._autoBatterySwap ? 1 : 0, nr: m._nextReconAt || 0,
+    mr: m._missionRepeat ?? null, ct: m._continuousRecon ? 1 : 0, lk: m._lastKnownPos ?? null, ms: m._mangalHp ?? null };
+}
+function uxApply(m, x, own) {
+  if (x.so?.length && m._role !== 'mavic') {
+    m._soldiers = x.so.map((s, i) => ({ ...s, id: i }));
+    const al = m._soldiers.filter(s => s.alive);
+    if (al.length && al.length !== m._count) { m._count = al.length; m.setIcon(soldierIcon(m._side, m._count, m._role, m._mangalHp ?? null)); }
+    if (m._role === 'infantry') m._ammo = al.reduce((t, s) => t + (s.ammo ?? 0), 0);
+  }
+  if (x.ma != null) m._maxAmmo = x.ma;
+  if (x.px) m._passengers = x.px.map(p => ({ ...p, soldiers: p.soldiers?.map((s, i) => ({ ...s, id: i })) ?? null }));
+  if (!own) return;
+  if (x.am != null && !m._soldiers?.length) m._ammo = x.am;
+  if (x.dr != null) m._drones = x.dr; if (x.mb != null) m._mavicBattery = x.mb;
+  if (x.fc) m._fpvCooldownUntil = x.fc; if (x.fr) m._fpvReadyAt = x.fr; if (x.mc) m._mavicCooldownUntil = x.mc;
+  if (x.fd) m._fortDamage = x.fd; if (x.at) m._ammoType = x.at; if (x.fm) m._fireMode = x.fm;
+  if (x.mo != null) m._mor = x.mo; if (x.sta != null) m._stamina = x.sta; if (x.pa) m._pace = x.pa;
+  if (x.co) m._conds = { ...x.co }; if (x.tq) m._taskQueue = x.tq.map(([la, ln]) => ({ latlng: L.latLng(la, ln) }));
+  if (x.pr) m._patrolRoute = x.pr; if (x.cr) m._convoyRoute = x.cr; if (x.rp) m._repair = x.rp;
+  if (x.ab) m._autoBatterySwap = true; if (x.nr) m._nextReconAt = x.nr; if (x.mr != null) m._missionRepeat = x.mr; if (x.ct) m._continuousRecon = true;
+  if (x.lk) m._lastKnownPos = x.lk;
+  try { meters(m); symLabel(m); } catch (e) {}
+}
+GFX.ux = { UX, uxRecord, uxApply };
+window.uxRestore = side => {
+  if (!_fbDb || UX.restored[side] != null) return;
+  UX.restored[side] = false;
+  _fbDb.ref('ux_' + side).once('value', snap => {
+    const all = snap.val() || {}, own = side === userSide || _adminAuthed, byUid = new Map(allMarkers.map(m => [m._uid, m]));
+    let n = 0;
+    for (const uid in all) {
+      const m = byUid.get(uid);
+      if (!m) { if (own && side === userSide) _fbDb.ref('ux_' + side + '/' + uid).remove().catch(() => {}); continue; }   // left over from a unit that is gone
+      try { const x = JSON.parse(all[uid]); uxApply(m, x, own); UX.last.set(uid, all[uid]); n++; } catch (e) {}
+    }
+    UX.restored[side] = true;
+    if (activePanel) try { renderPanel(); } catch (e) {}
+    console.info(`[UX] restored ${n} ${side} unit record(s)`);
+  }, () => { UX.restored[side] = true; });
+};
+setInterval(() => {
+  if (typeof _fbDb === 'undefined' || !_fbDb || !userSide) return;
+  for (const side of _adminAuthed ? ['blue', 'red'] : [userSide]) {
+    if (UX.restored[side] !== true) continue;                      // never before the saved records are back in
+    for (const m of allMarkers) {
+      if (m._side !== side || !m._uid || m._removed) continue;
+      const s = JSON.stringify(uxRecord(m)); if (UX.last.get(m._uid) === s) continue;
+      UX.last.set(m._uid, s); _fbDb.ref('ux_' + side + '/' + m._uid).set(s).catch(() => {});
+    }
+  }
+}, 3000);
+{ const base = removeUnit;
+  removeUnit = function (m) { const r = base.apply(this, arguments);
+    try { if (m?._uid && _fbDb && (m._side === userSide || _adminAuthed)) { _fbDb.ref('ux_' + m._side + '/' + m._uid).remove().catch(() => {}); UX.last.delete(m._uid); } } catch (e) {}
+    return r; }; }
+// and the camera comes back where it was
+{ const KEY = () => 'map_view_' + (userSide || 'adm');
+  let restored = false;
+  const iv = setInterval(() => { if (!userSide && !_adminAuthed) return; if (!allMarkers.length) return; clearInterval(iv);
+    setTimeout(() => { try { const v = JSON.parse(localStorage.getItem(KEY()) || 'null'); if (v && Date.now() - v.t < 7 * 864e5) map.setView([v.lat, v.lng], v.z, { animate: false }); } catch (e) {} restored = true; }, 1200); }, 400);
+  map.on('moveend', () => { if (!restored) return; const c = map.getCenter(); try { localStorage.setItem(KEY(), JSON.stringify({ lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6), z: map.getZoom(), t: Date.now() })); } catch (e) {} }); }
 })();
 
 </script>
