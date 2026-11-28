@@ -5966,7 +5966,7 @@ const RouteLine = L.Polyline.extend({
     return this;
   },
   // SVG markers ignore stroke-opacity — hide the whole path when the route is fogged
-  _syncVisibility() { if (this._path) this._path.style.visibility = this.options.opacity === 0 ? 'hidden' : ''; },
+  _syncVisibility() { const h = this.options.opacity === 0; if (this._path) this._path.style.visibility = h ? 'hidden' : ''; for (const l of [this._flow, this._casing]) if (l?._path) l._path.style.display = h ? 'none' : ''; },
 });
 // opacity 0 = enemy route hidden by fog of war
 function makeRouteLine(latlngs, opacity = 0.95) { return new RouteLine(latlngs, { opacity }); }
@@ -7268,7 +7268,7 @@ function fbPushMySide() {
   if (!_fbDb || !userSide) return;
   clearTimeout(_fbPushTimer);
   _fbPushTimer = setTimeout(function() {
-    if (!_fbDb) return;
+    if (!_fbDb || !_fbSnapshotReady) return;   // not before our side's first snapshot — that uploaded duplicate armies
     var updates = {};
     for (var m of allMarkers) {
       if (m._side !== userSide || !m._uid) continue;
@@ -7594,8 +7594,8 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-PERF7';
-  const GLOBAL_RESET_TS = 1787415591303; // force all sessions to reset on this push
+const VERSION = '2026-11-28-RESET8';
+  const GLOBAL_RESET_TS = 1795874315875; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
   function seededRand(str) {
@@ -8622,6 +8622,7 @@ async function main() {
     } else {
     // Fast cache path — create markers in batches of 10 so browser stays responsive
     _ltxt('Restoring units… +' + _ts());
+    _spawnUidCounter = 0;                       // same ids as the seeded spawn, so every client agrees on them
     for (let _ci = 0; _ci < _scData.length; _ci++) {
       const _cu = _scData[_ci];
       createMarker(_cu.pos, _cu.side, _cu.count, _cu.role);
@@ -8631,6 +8632,7 @@ async function main() {
         await _nextFrame();
       }
     }
+    _spawnUidCounter = -1;
     } // end spawn cache if/else
 
     // Pre-hide all enemy markers before the loading overlay drops
@@ -10295,7 +10297,7 @@ function rvQueue(fn) {
   RV.queueBusy = true;
   const run = () => {
     const t0 = performance.now();
-    while (RV.queue.length && performance.now() - t0 < 14) RV.queue.shift()();
+    while (RV.queue.length && performance.now() - t0 < 6) RV.queue.shift()();      // leave most of the frame for panning
     if (RV.queue.length) rvSchedule(run); else RV.queueBusy = false;
   };
   rvSchedule(run);
@@ -10311,7 +10313,7 @@ const RealisticLayer = L.GridLayer.extend({
     return c;
   },
 });
-const realisticLayer = new RealisticLayer({ tileSize: 256, minZoom: 9, maxZoom: 21, maxNativeZoom: 19, updateWhenZooming: false, keepBuffer: 3, className: 'rv-layer' });
+const realisticLayer = new RealisticLayer({ tileSize: 256, minZoom: 9, maxZoom: 22, maxNativeZoom: 19, updateWhenZooming: false, keepBuffer: 3, className: 'rv-layer' });
 MAP_MODE_LAYERS.realistic = realisticLayer;
 
 function rvDrawTile(c, coords, dpr) {
@@ -12992,18 +12994,22 @@ function drawSeg(g, coords, s) {
     g.stroke();
   }
 }
+const segBB = s => s.bb ?? (s.bb = [Math.min(s.a[0], s.b[0]) - .0001, Math.min(s.a[1], s.b[1]) - .00015, Math.max(s.a[0], s.b[0]) + .0001, Math.max(s.a[1], s.b[1]) + .00015]);
+const tileBB = (c, co) => c._bb ?? (c._bb = (() => { const nw = map.unproject([co.x * 256 - 96, co.y * 256 - 96], co.z), se = map.unproject([co.x * 256 + 352, co.y * 256 + 352], co.z); return [se.lat, nw.lng, nw.lat, se.lng]; })());
+const bbHit = (a, b) => a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
+const tileCtx = c => c._g ?? (() => { const dpr = Math.min(2, devicePixelRatio || 1); c.width = c.height = 256 * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr); return (c._g = g); })();
 const TrackLayer = L.GridLayer.extend({
   createTile(coords) {
-    const c = document.createElement('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
-    c.width = c.height = 256 * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr); c._g = g;
-    for (const s of TRK.segs) drawSeg(g, coords, s);
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    const bb = tileBB(c, coords);
+    for (const s of TRK.segs) if (bbHit(segBB(s), bb)) drawSeg(tileCtx(c), coords, s);
     return c;
   },
 });
 TRK.layer = new TrackLayer({ pane: 'gfxGround', minZoom: 14, maxZoom: 22, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
 function addSeg(s) {
   TRK.segs.push(s); if (TRK.segs.length > 6000) TRK.segs.splice(0, 600);
-  for (const key in TRK.layer._tiles) { const t = TRK.layer._tiles[key]; if (t.el._g) drawSeg(t.el._g, t.coords, s); }
+  for (const key in TRK.layer._tiles) { const t = TRK.layer._tiles[key]; if (bbHit(segBB(s), tileBB(t.el, t.coords))) drawSeg(tileCtx(t.el), t.coords, s); }
 }
 GFX.tracks = TRK;
 function groundAt(p) { if (typeof _roadNear === 'function' && _roadNear(p, 6)) return 'road'; return terrainAt(p); }
@@ -13273,6 +13279,21 @@ setInterval(tick, 200);
   /* squads on the move: one thin route per soldier */
   .route-fan { stroke-dasharray: 1 0; }
   .u-form.fall-in .u-f { transition: left .6s ease, top .6s ease; }
+  /* performance: off-screen markers switched off; zoomed out, no shadow filters / walk cycles; many routes → still dashes */
+  .leaflet-marker-icon.gfx-off > * { display: none !important; }
+  #status:empty { display: none !important; }
+  .gfx-far .u-grp, .gfx-far .soldier-marker.u-grp:hover, .gfx-far .u-veh .v-art, .gfx-far .u-veh .veh-gun > img:first-child, .gfx-far .v-wreck .v-art { filter: none !important; }
+  .gfx-vfar .u-moving .fg { animation: none !important; } .gfx-vfar .u-firing .u-f::before { animation: none !important; }
+  .routes-many .route-flow { animation: none !important; }
+  #perf-box { position: fixed; top: 54px; left: 10px; z-index: 9000; width: 178px; padding: 8px 10px 9px; background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 10px;
+    box-shadow: 0 6px 18px rgba(0,0,0,.35); color: var(--ui-text); font: 500 11px/1.3 var(--ui-font); pointer-events: auto; user-select: none; }
+  #perf-box .pf-row { display: flex; align-items: baseline; gap: 5px; }
+  #perf-box .pf-row b { font: 800 20px/1 var(--ui-font); font-variant-numeric: tabular-nums; min-width: 26px; }
+  #perf-box .pf-row span { font-weight: 700; letter-spacing: .14em; color: var(--ui-dim); font-size: 9.5px; }
+  #perf-box .pf-row canvas { margin-left: auto; width: 96px; height: 22px; border-radius: 3px; background: rgba(255,255,255,.04); }
+  #perf-box b.ok { color: #6fd389; } #perf-box b.warn { color: #f0b04a; } #perf-box b.bad { color: #ff7a70; }
+  #perf-box .pf-grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 2px 6px; margin-top: 6px; }
+  #perf-box .pf-grid span { color: var(--ui-dim); } #perf-box .pf-grid em { font-style: normal; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 
 </style>
 <script>
@@ -13497,12 +13518,14 @@ function fgWire(g, l, P, k, z) {
     g.lineWidth = wire; g.strokeStyle = top ? 'rgba(206,208,204,.95)' : 'rgba(170,173,168,.9)'; g.stroke();
   }
 }
-function fgDrawTile(g, co) {
+function fgDrawTile(c, co) {
   fgPrep();
   const z = co.z, W = 256 * 2 ** z, ox = co.x * 256, oy = co.y * 256, M = 48;
   const n = rvLat(oy - M, W), s = rvLat(oy + 256 + M, W), w = rvLng(ox - M, W), e = rvLng(ox + 256 + M, W);
   const lines = FG.lines.filter(l => FG.on[l.type] && l.bb[0] <= n && l.bb[2] >= s && l.bb[1] <= e && l.bb[3] >= w);
   if (!lines.length) return;
+  const dpr = Math.min(2, devicePixelRatio || 1); c.width = c.height = 256 * dpr;
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const k = W / (40075016.686 * Math.cos((n + s) / 2 * D2R));    // px per metre
   const proj = l => l.pts.map(p => [rvX(p[1], W) - ox, rvY(p[0], W) - oy]);
   for (const l of lines) if (l.type === 'ditches') fgDitch(g, proj(l), k, z, ox, oy);
@@ -13511,10 +13534,8 @@ function fgDrawTile(g, co) {
 }
 const FortLayer = L.GridLayer.extend({
   createTile(coords) {
-    const c = document.createElement('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
-    c.width = c.height = 256 * dpr; c.style.width = c.style.height = '256px';
-    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    try { fgDrawTile(g, coords); } catch (err) { console.warn('fort tile', err); }
+    const c = document.createElement('canvas'); c.width = c.height = 1; c.style.width = c.style.height = '256px';
+    try { fgDrawTile(c, coords); } catch (err) { console.warn('fort tile', err); }
     return c;
   },
 });
@@ -13632,7 +13653,7 @@ function losDraw() {
   g.fill('nonzero');
   g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff6da'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
 }
-map.on('move zoomend resize viewreset', () => { LOS.dirty = true; });
+map.on('moveend zoomend resize viewreset', () => { LOS.dirty = true; });
 map.on('zoomstart', () => map.getContainer().classList.add('los-hide'));
 map.on('zoomend', () => setTimeout(() => map.getContainer().classList.remove('los-hide'), 60));
 requestAnimationFrame(losFrame);
@@ -13954,6 +13975,70 @@ document.addEventListener('keydown', e => {
     label();
   }
   map.zoomControl?.setPosition('bottomleft');
+}
+
+// ═══ lots on screen: markers well off-screen are switched off (no layout, paint or animation for them);
+// zoomed out, where shadows are a pixel and walking legs are invisible, drop the shadow filters / animations ═══
+function cullMarkers() {
+  const b = map.getBounds().pad(.35);
+  for (const m of allMarkers) {
+    const el = m._icon; if (!el) continue;
+    const off = !b.contains(m.getLatLng());
+    if (off !== el.classList.contains('gfx-off')) el.classList.toggle('gfx-off', off);
+  }
+}
+function zoomClasses() {
+  const ppm = 256 * 2 ** map.getZoom() / (40075016.686 * Math.cos(map.getCenter().lat * D2R)), mc = map.getContainer();
+  mc.classList.toggle('gfx-far', ppm < 2); mc.classList.toggle('gfx-vfar', ppm < .8);
+}
+map.on('moveend zoomend', () => { cullMarkers(); zoomClasses(); });
+setInterval(cullMarkers, 400); zoomClasses();
+// route lines: the moving dash pattern repaints the vector layer every frame; with many routes, keep them still
+setInterval(() => {
+  let n = 0; for (const st of movingMarkers.values()) if (st?.line?.options?.opacity > 0) n++;
+  document.body.classList.toggle('routes-many', n > 8);
+}, 500);
+
+// ═══ performance window ═══
+const PERF = { on: localStorage.getItem('perf_on') !== '0', dt: [], last: 0, long: [], shown: 0 };
+{
+  const box = document.createElement('div'); box.id = 'perf-box';
+  box.innerHTML = `<div class="pf-row"><b id="pf-fps">–</b><span>FPS</span><canvas id="pf-graph" width="96" height="22"></canvas></div>
+    <div class="pf-grid"><span>Frame</span><em id="pf-ft">–</em><span>Worst</span><em id="pf-max">–</em>
+    <span>Units</span><em id="pf-units">–</em><span>Effects</span><em id="pf-fx">–</em><span>Hitches</span><em id="pf-long">–</em><span>Zoom</span><em id="pf-z">–</em></div>`;
+  document.body.appendChild(box);
+  box.title = 'Frames per second, frame time, units on screen / total, live particles, main-thread stalls (>50 ms) in the last 10 s';
+  const g = box.querySelector('#pf-graph').getContext('2d');
+  try { new PerformanceObserver(l => { for (const e of l.getEntries()) PERF.long.push(performance.now()); }).observe({ type: 'longtask', buffered: false }); } catch (e) {}
+  const show = () => { box.style.display = PERF.on ? '' : 'none'; document.getElementById('perf-btn')?.classList.toggle('on', PERF.on); };
+  window.perfToggle = v => { PERF.on = v ?? !PERF.on; localStorage.setItem('perf_on', PERF.on ? '1' : '0'); show(); };
+  const loop = now => {
+    requestAnimationFrame(loop);
+    if (PERF.last) { PERF.dt.push(now - PERF.last); if (PERF.dt.length > 120) PERF.dt.shift(); }
+    PERF.last = now;
+    if (!PERF.on || now - PERF.shown < 500) return;
+    PERF.shown = now;
+    const d = PERF.dt.slice(-60); if (!d.length) return;
+    const avg = d.reduce((t, x) => t + x, 0) / d.length, fps = Math.round(1000 / avg), worst = Math.max(...d);
+    const $ = id => document.getElementById(id);
+    $('pf-fps').textContent = fps; $('pf-fps').className = fps >= 50 ? 'ok' : fps >= 30 ? 'warn' : 'bad';
+    $('pf-ft').textContent = avg.toFixed(1) + ' ms'; $('pf-max').textContent = worst.toFixed(0) + ' ms';
+    const b = map.getBounds(); let on = 0; for (const m of allMarkers) if (b.contains(m.getLatLng())) on++;
+    $('pf-units').textContent = `${on} / ${allMarkers.length}`;
+    $('pf-fx').textContent = GFX.FX?.count?.() ?? 0;
+    PERF.long = PERF.long.filter(t => now - t < 10000); $('pf-long').textContent = PERF.long.length;
+    $('pf-z').textContent = map.getZoom();
+    g.clearRect(0, 0, 96, 22);
+    const s = PERF.dt.slice(-96);
+    s.forEach((x, i) => { const h = Math.min(22, x / 50 * 22); g.fillStyle = x > 33 ? '#ef5a50' : x > 20 ? '#eba63c' : '#5fc277'; g.fillRect(i, 22 - h, 1, h); });
+    g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(0, 22 - 16.7 / 50 * 22, 96, 1);
+  };
+  requestAnimationFrame(loop);
+  setTimeout(() => {
+    const tb = document.getElementById('toolbar'), los = document.getElementById('los-btn');
+    if (tb && los) { const b = document.createElement('button'); b.className = 'tb-btn'; b.id = 'perf-btn'; b.dataset.tip = 'Performance window'; b.innerHTML = svg('status'); b.onclick = () => perfToggle(); los.after(b); }
+    show();
+  }, 0);
 }
 })();
 
