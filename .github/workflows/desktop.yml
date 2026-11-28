@@ -1,0 +1,64 @@
+name: Desktop app (Windows)
+
+# Builds the Windows desktop app from desktop/ and publishes it as a GitHub Release.
+# Push a tag like desktop-v1.0.0 to make a release, or run it by hand from the Actions tab (build only).
+on:
+  push:
+    tags: ['desktop-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Electron and electron-builder
+        run: npm install --no-audit --no-fund
+
+      - name: Syntax check
+        run: node --check main.js
+
+      - name: Smoke test (opens the live game, reads its version, quits)
+        run: npx electron . --smoke
+        timeout-minutes: 3
+
+      - name: Build installer and portable .exe
+        run: npx electron-builder --win nsis portable --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VPI1-Tactical-Map-Windows
+          path: desktop/dist/*.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: VPI1 Tactical Map ${{ github.ref_name }}
+          files: desktop/dist/*.exe
+          body: |
+            Desktop app for the VPI1 tactical map. It opens the live game in its own window, so it is always the
+            latest version and plays with everyone in the browser. Unlike a browser tab, it keeps running at full
+            speed when minimised.
+
+            **Download one of these:**
+            - `VPI1-Tactical-Map-Setup-….exe`: installs the app with a Start-menu and desktop shortcut.
+            - `VPI1-Tactical-Map-…-portable.exe`: runs without installing.
+
+            The app isn't digitally signed, so on first launch Windows may show "Windows protected your PC".
+            Click **More info**, then **Run anyway**.
+
+            Keys: F11 full screen · F5 reload · Ctrl + / Ctrl − zoom.
