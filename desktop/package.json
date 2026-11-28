@@ -1,0 +1,33 @@
+{
+  "name": "vpi1-tactical-map",
+  "productName": "VPI1 Tactical Map",
+  "version": "1.0.0",
+  "description": "Desktop app for the VPI1 tactical map game",
+  "main": "main.js",
+  "author": "VPI1",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke",
+    "dist": "electron-builder --win nsis portable --publish never"
+  },
+  "devDependencies": {
+    "electron": "latest",
+    "electron-builder": "latest"
+  },
+  "build": {
+    "appId": "io.github.vpi1.tacticalmap",
+    "productName": "VPI1 Tactical Map",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "offline.html", "icon.png"],
+    "win": { "target": ["nsis", "portable"], "icon": "icon.png" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "shortcutName": "VPI1 Tactical Map",
+      "artifactName": "VPI1-Tactical-Map-Setup-${version}.${ext}"
+    },
+    "portable": { "artifactName": "VPI1-Tactical-Map-${version}-portable.${ext}" }
+  }
+}

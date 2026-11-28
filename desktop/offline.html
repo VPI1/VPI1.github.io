@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>VPI1 Tactical Map</title>
+<style>
+  html, body { margin: 0; height: 100%; background: radial-gradient(ellipse at 50% 30%, #222a33 0%, #11151a 70%); color: #e8eaed;
+    font: 14px/1.5 'Inter', 'Segoe UI', system-ui, sans-serif; display: grid; place-items: center; }
+  .box { width: 360px; padding: 28px; background: rgba(18,21,26,.93); border: 1px solid rgba(255,255,255,.14); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.6); }
+  h1 { margin: 0 0 8px; font-size: 15px; letter-spacing: .3em; text-transform: uppercase; display: flex; align-items: center; gap: 10px; }
+  h1::before { content: ''; width: 4px; height: 16px; border-radius: 2px; background: #e5b440; }
+  p { margin: 0 0 18px; color: #8e96a1; }
+  small { display: block; margin-top: 12px; color: #5f6770; font-size: 11px; }
+  a { display: block; text-align: center; padding: 12px; border-radius: 9px; background: #e5b440; color: #17140a; font-weight: 700; letter-spacing: .2em;
+    text-decoration: none; text-transform: uppercase; font-size: 12px; }
+  a:hover { filter: brightness(1.08); }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>No connection</h1>
+  <p>The game runs online so every player shares the same battlefield. Check your internet connection and try again.</p>
+  <a href="https://vpi1.github.io/">Try again</a>
+  <small id="err"></small>
+</div>
+<script>
+  const e = new URLSearchParams(location.search).get('err');
+  if (e) document.getElementById('err').textContent = 'Error: ' + e;
+  setTimeout(() => { location.href = 'https://vpi1.github.io/'; }, 15000);   // retry on its own every 15 s
+</script>
+</body>
+</html>
