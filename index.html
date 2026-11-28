@@ -2917,11 +2917,19 @@ const RangeRing = L.Polygon.extend({
     return pts;
   },
   setLatLng(ll) { const q = L.latLng(ll); if (this._ctr.equals(q)) return this; this._ctr = q; return this.setLatLngs(this._ringPts()); },
-  setRadius(r) { if (r === this._rad) return this; this._rad = r; return this.setLatLngs(this._ringPts()); },
+  setRadius(r) { if (r === this._rad) return this; this._rad = r; this.options.radius = r; return this.setLatLngs(this._ringPts()); },
   getRadius() { return this._rad; },
   getLatLng() { return this._ctr; },
 });
 const rangeRing = (ll, opts) => new RangeRing(ll, opts);
+// Any circle bigger than ~150 m becomes a RangeRing: zoomed in close, a dashed L.circle a few km across is millions of
+// pixels round and the browser dashes all of it on every repaint (the freeze when selecting drones / artillery
+// zoomed in, and the frame drops in manual control, whose range ring moves every frame).
+{ const mk = L.circle;
+  L.circle = function (ll, o, legacy) {
+    const r = typeof o === 'number' ? o : o?.radius;
+    return r > 150 ? new RangeRing(ll, typeof o === 'number' ? { ...(legacy || {}), radius: o } : o) : mk.apply(this, arguments);
+  }; }
 function showPanelRange(m) {
   clearPanelRange();
   const rangeKm = unitDisplayRangeKm(m);
@@ -7586,7 +7594,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-UI6';
+const VERSION = '2026-11-28-PERF7';
   const GLOBAL_RESET_TS = 1787415591303; // force all sessions to reset on this push
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -11083,7 +11091,7 @@ window.addEventListener('blur', () => { if (manualCtl) { manualCtl.keys.clear();
   }, true);
   window.addEventListener('mousemove', e => {
     if (!camDrag || !manualCtl) { camDrag = null; return; }
-    map.panBy([camDrag.x - e.clientX, camDrag.y - e.clientY], { animate: false });
+    smoothPanBy(camDrag.x - e.clientX, camDrag.y - e.clientY);
     camDrag = { x: e.clientX, y: e.clientY };
   }, true);
   window.addEventListener('mouseup', e => { if (e.button === 2) camDrag = null; }, true);
@@ -11124,7 +11132,7 @@ function _mcTick(t) {
   } else st.aimLine.setStyle({ opacity: 0 });
   // free camera: arrow keys pan (right/middle-drag and the wheel are handled by mouse listeners)
   const camX = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), camY = (K.has('arrowdown') ? 1 : 0) - (K.has('arrowup') ? 1 : 0);
-  if (camX || camY) { const k = Math.min(0.1, (t - (st.lastCam ?? t)) / 1000) || 0.016; map.panBy([camX * 700 * k, camY * 700 * k], { animate: false }); }
+  if (camX || camY) { const k = Math.min(0.1, (t - (st.lastCam ?? t)) / 1000) || 0.016; smoothPanBy(camX * 700 * k, camY * 700 * k); }
   st.lastCam = t;
   // keep other clients up to date (throttled)
   if (performance.now() - st.lastSync > 700 && st.moved) { st.lastSync = performance.now(); st.moved = false; fbSyncUnit(m); saveState(); }
@@ -11815,7 +11823,7 @@ setInterval(() => { if (selectedMarkers.size) { _drawSquadLinks(); if (_pendingW
     e.preventDefault();                                  // no text selection / image drag while boxing
   }, true);
   window.addEventListener('mousemove', e => {
-    if (pan) { map.panBy([pan.x - e.clientX, pan.y - e.clientY], { animate: false }); pan = { x: e.clientX, y: e.clientY }; return; }
+    if (pan) { smoothPanBy(pan.x - e.clientX, pan.y - e.clientY); pan = { x: e.clientX, y: e.clientY }; return; }
     if (_vBurstInterval && combatMode === 'burst-fire' && mc.contains(e.target)) window._burstFirePos = map.mouseEventToLatLng(e);
     if (!down || manualCtl) return;
     if (!boxOn && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) return;
@@ -12036,20 +12044,20 @@ function _vehUnderCrosshair(shooter, ll) {
   .u-firing .u-f:nth-child(3n)::before { animation-duration: 1.05s; animation-delay: -.8s; }
   @keyframes mFlash { 0% { opacity: 1; } 6% { opacity: 0; } 11% { opacity: .85; } 16% { opacity: 0; } 100% { opacity: 0; } }
   /* soft ground shadow, sun from the north-west like the terrain */
-  .u-grp { filter: drop-shadow(calc(var(--ppm) * .28px + .8px) calc(var(--ppm) * .4px + 1px) calc(var(--ppm) * .12px + .6px) rgba(10,12,6,.5)); }
-  .soldier-marker.u-grp:hover { filter: drop-shadow(calc(var(--ppm) * .28px + .8px) calc(var(--ppm) * .4px + 1px) calc(var(--ppm) * .12px + .6px) rgba(10,12,6,.5)) drop-shadow(0 0 2.5px rgba(255,255,255,.9)); }
+  .u-grp { filter: drop-shadow(calc(var(--ppm) * .28px + .8px) calc(var(--ppm) * .4px + 1px) min(calc(var(--ppm) * .12px + .6px), 2.5px) rgba(10,12,6,.5)); }
+  .soldier-marker.u-grp:hover { filter: drop-shadow(calc(var(--ppm) * .28px + .8px) calc(var(--ppm) * .4px + 1px) min(calc(var(--ppm) * .12px + .6px), 2.5px) rgba(10,12,6,.5)) drop-shadow(0 0 2.5px rgba(255,255,255,.9)); }
   .eq-img { width: 100%; height: 100%; object-fit: contain; display: block; }
   /* vehicles: square box of --B metres centred on the hull, at least 4 px per metre so a tank still reads when zoomed out */
   .u-veh { --vp: max(var(--ppm), 4); width: calc(var(--vp) * var(--B) * 1px); aspect-ratio: 1; border-radius: 0; pointer-events: none; }
   .soldier-marker.u-veh:hover { filter: none; }
   .soldier-marker.u-veh:hover .v-hull { filter: brightness(1.18); }
-  .u-veh .v-art { position: absolute; inset: 0; filter: drop-shadow(calc(var(--vp) * .5px) calc(var(--vp) * .75px) calc(var(--vp) * .3px) rgba(8,10,4,.55)); }
+  .u-veh .v-art { position: absolute; inset: 0; filter: drop-shadow(calc(var(--vp) * .5px) calc(var(--vp) * .75px) min(calc(var(--vp) * .3px), 4px) rgba(8,10,4,.55)); }
   .u-veh .veh-hdg { position: absolute; inset: 0; filter: none; }
   .u-veh .v-hull, .u-veh .veh-gun, .u-veh .v-sel, .u-veh .v-ring { position: absolute; }
   .u-veh .v-hull { display: block; pointer-events: auto; cursor: pointer; }
   .u-veh .veh-gun { pointer-events: none; }
   .u-veh .veh-gun > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  .u-veh .veh-gun > img:first-child { filter: drop-shadow(0 0 calc(var(--vp) * .22px) rgba(0,0,0,.6)); }
+  .u-veh .veh-gun > img:first-child { filter: drop-shadow(0 0 min(calc(var(--vp) * .22px), 3px) rgba(0,0,0,.6)); }
   .u-veh .v-sel { display: none; border: 2px solid #00e676; border-radius: 22%; box-shadow: 0 0 10px rgba(0,230,118,.65), inset 0 0 6px rgba(0,230,118,.35); pointer-events: none; }
   .u-veh.u-msel .v-sel { display: block; }
   .soldier-marker.u-msel.u-veh { box-shadow: none; }
@@ -12059,7 +12067,7 @@ function _vehUnderCrosshair(shooter, ll) {
   .u-burning .veh-hdg { animation: none; }
   .v-wreck, .cv-truck { cursor: default; }
   .v-wreck .v-hull, .cv-truck .v-hull { pointer-events: none; cursor: default; }
-  .v-wreck .v-art { filter: drop-shadow(calc(var(--vp) * .3px) calc(var(--vp) * .45px) calc(var(--vp) * .3px) rgba(0,0,0,.45)); }
+  .v-wreck .v-art { filter: drop-shadow(calc(var(--vp) * .3px) calc(var(--vp) * .45px) min(calc(var(--vp) * .3px), 4px) rgba(0,0,0,.45)); }
   .cv-truck .veh-hdg { transition: transform .6s linear; }
   .v-ring { border-radius: 50%; background: radial-gradient(circle, #050505 0 55%, #2a221a 70%, rgba(30,25,18,0) 72%); }
   /* smooth movement between the 1 s simulation steps */
@@ -12848,7 +12856,7 @@ map.on('zoomend', () => setTimeout(() => { zooming = false; mc.classList.remove(
 const FX = (() => {
   const cv = document.createElement('canvas'); cv.id = 'fx-canvas'; mc.appendChild(cv);
   const g = cv.getContext('2d'); let W = 0, H = 0, dpr = 1;
-  const resize = () => { dpr = Math.min(2, devicePixelRatio || 1); W = mc.clientWidth; H = mc.clientHeight; cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px'; };
+  const resize = () => { W = mc.clientWidth; H = mc.clientHeight; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'; };
   resize(); map.on('resize', resize); window.addEventListener('resize', resize);
   const r = GFX.rngOf(4242);
   function cloud(rgb, n = 7) {                         // irregular soft puff
@@ -12873,9 +12881,10 @@ const FX = (() => {
   let raf = 0, hidden = false;
   function frame(now) {
     raf = 0;
+    const k = Math.max(_ppmNow(), 1.1), q = k > 9 ? .5 : 1;
+    if (q !== dpr) { dpr = q; resize(); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     if (!hidden && parts.length) {
-      const k = Math.max(_ppmNow(), 1.1);
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i], age = (now - p.born) / 1000, t = age / p.life;
         if (t >= 1) { parts.splice(i, 1); continue; }
@@ -13127,7 +13136,7 @@ setInterval(tick, 200);
     --ui-font: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; }
   body { font-family: var(--ui-font); }
   .hud-card { background: var(--ui-bg); border: 1px solid var(--ui-line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.04);
-    backdrop-filter: blur(6px); color: var(--ui-text); font-family: var(--ui-font); }
+    color: var(--ui-text); font-family: var(--ui-font); }
   .hud-h { display: flex; align-items: center; gap: 8px; font: 700 11px/1 var(--ui-font); letter-spacing: .22em; color: #c9cdd3; text-transform: uppercase; padding: 12px 14px 10px; }
   .hud-h > b { width: 3px; height: 13px; border-radius: 2px; background: var(--ui-acc); }
   .hud-h .hud-chips { margin-left: auto; display: flex; gap: 5px; letter-spacing: 0; text-transform: none; flex-wrap: wrap; justify-content: flex-end; }
@@ -13259,7 +13268,7 @@ setInterval(tick, 200);
   #login-btn { font: 700 12px/1 var(--ui-font) !important; letter-spacing: .2em !important; padding: 12px !important; border-radius: 9px !important; background: var(--ui-acc) !important; color: #17140a !important; border: none !important; }
   #login-btn:hover { filter: brightness(1.08); }
   /* line-of-sight shading */
-  .los-canvas { position: absolute; left: 0; top: 0; pointer-events: none; mix-blend-mode: screen; opacity: .2; transition: opacity .15s; }
+  .los-canvas { position: absolute; left: 0; top: 0; pointer-events: none; opacity: .15; transition: opacity .15s; }
   .los-hide .los-canvas { opacity: 0 !important; }
   /* squads on the move: one thin route per soldier */
   .route-fan { stroke-dasharray: 1 0; }
@@ -13272,7 +13281,7 @@ setInterval(tick, 200);
 // graphics, line-of-sight shading and the command HUD (orders bar + unit card).
 // ═══════════════════════════════════════════════════════════════════════════════
 (() => {
-const D2R = Math.PI / 180, MLAT = 111320;
+const D2R = Math.PI / 180, MLAT = 111320, visLL = GFX.visLL;
 const llAdd = (p, dn, de) => [p[0] + dn / MLAT, p[1] + de / (MLAT * Math.cos(p[0] * D2R))];
 
 // ═══ squads: figure positions ═══
@@ -13516,11 +13525,15 @@ map.on('zoomend', fgLines); fgLines();
 { const base = setAllFortVisible; setAllFortVisible = function (vis) { base.apply(this, arguments); for (const k in FG.on) FG.on[k] = !!vis; FG.layer.redraw(); }; }
 GFX.forts = FG;
 
-// ═══ line of sight: a brighter wash over the ground each own unit can see ═══
-// Rays out to the unit's sight range stop at the first building wall and after ~22 m of woods.
-const LOS = { on: localStorage.getItem('los_on') !== '0', vs: new Map(), busy: false };
+// ═══ line of sight: a light wash over the ground each own unit can see ═══
+// Rays out to the unit's sight range stop at the first building wall and after ~22 m of woods. Every frame each
+// field of view is drawn where its unit is on screen (so it slides along with a moving unit), and it is re-cast
+// as soon as the unit has moved a metre or two (a few units per frame, nearest the view first). The wash is drawn
+// at a third of screen resolution and scaled up: cheap, and the scaling gives it soft edges for free.
+const LOS = { on: localStorage.getItem('los_on') !== '0', vs: new Map(), dirty: true, S: 1 / 3, last: '' };
 map.createPane('losPane'); Object.assign(map.getPane('losPane').style, { zIndex: 380, pointerEvents: 'none' });
 LOS.cv = L.DomUtil.create('canvas', 'los-canvas', map.getPane('losPane'));
+// walls (type 0) and woodland edges (type 1) around o, in metres east/north of o
 function losObstacles(o, R) {
   const kx = MLAT * Math.cos(o[0] * D2R), dLat = R / MLAT, dLng = R / kx, s = o[0] - dLat, n = o[0] + dLat, w = o[1] - dLng, e = o[1] + dLng;
   const E = [];
@@ -13529,25 +13542,25 @@ function losObstacles(o, R) {
   for (const rg of _urbanLosGrid.inBox(s, w, n, e)) ring(rg, 0);
   if (_houseGrid) for (const hs of _houseGrid.inBox(s, w, n, e)) ring(hs.ring, 0);
   if (_terrainGrid) for (const p of _terrainGrid.inBox(s, w, n, e)) if (!p.urban) ring(p.ring, 1);
-  return E;
+  return new Float64Array(E);
 }
-function viewshed(m) {
-  const o = markerPos(m), R = Math.max(20, Math.min(1600, unitRangeM(m) || 400)), NR = R > 900 ? 720 : R > 420 ? 540 : 360, step = 2 * Math.PI / NR;
-  const E = losObstacles(o, R), bins = Array.from({ length: NR }, () => []);
+// cast from (ox, oy) metres in the obstacle frame → outline as metres from the cast origin
+function viewshed(E, ox, oy, R, startIn) {
+  const NR = R > 900 ? 720 : R > 420 ? 540 : 360, step = 2 * Math.PI / NR, bins = Array.from({ length: NR }, () => []);
   for (let i = 0; i < E.length; i += 5) {
-    const x0 = E[i], y0 = E[i + 1], x1 = E[i + 2], y1 = E[i + 3], dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy;
+    const x0 = E[i] - ox, y0 = E[i + 1] - oy, x1 = E[i + 2] - ox, y1 = E[i + 3] - oy, dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy;
     let t = L2 ? -(x0 * dx + y0 * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
     const cx = x0 + dx * t, cy = y0 + dy * t; if (cx * cx + cy * cy > R * R) continue;
     const a0 = Math.atan2(x0, y0); let da = Math.atan2(x1, y1) - a0; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
     const lo = da >= 0 ? a0 : a0 + da, b0 = Math.floor((((lo % 6.283185307) + 6.283185307) % 6.283185307) / step), nb = Math.ceil(Math.abs(da) / step) + 1;
     for (let b = 0; b <= nb; b++) bins[(b0 + b) % NR].push(i);
   }
-  const FD = 22, startIn = terrainAt(o) === 'forest', pts = new Float32Array(NR * 2), hits = [];
+  const FD = 22, pts = new Float32Array(NR * 2), hits = [];
   for (let r = 0; r < NR; r++) {
     const a = (r + .5) * step, ux = Math.sin(a), uy = Math.cos(a);
     let d = R; hits.length = 0;
     for (const i of bins[r]) {
-      const x0 = E[i], y0 = E[i + 1], ex = E[i + 2] - x0, ey = E[i + 3] - y0, den = ux * ey - uy * ex; if (den > -1e-9 && den < 1e-9) continue;
+      const x0 = E[i] - ox, y0 = E[i + 1] - oy, ex = E[i + 2] - E[i], ey = E[i + 3] - E[i + 1], den = ux * ey - uy * ex; if (den > -1e-9 && den < 1e-9) continue;
       const t = (x0 * ey - y0 * ex) / den, u = (x0 * uy - y0 * ux) / den;
       if (u < 0 || u > 1 || t <= 0 || t > R) continue;
       if (E[i + 4] === 0) { if (t > 2.5 && t < d) d = t; } else hits.push(t);
@@ -13564,54 +13577,89 @@ function viewshed(m) {
     }
     pts[r * 2] = ux * d; pts[r * 2 + 1] = uy * d;
   }
-  return { lat: o[0], lng: o[1], R, pts };
+  return pts;
 }
 const losUnits = () => allMarkers.filter(m => !m._removed && m._side === userSide && m.getElement() && !(manualCtl?.unit === m && (manualCtl.kind === 'mavic' || manualCtl.kind === 'fpv')));
-const losKey = m => { const p = markerPos(m); return `${p[0].toFixed(5)},${p[1].toFixed(5)}|${Math.round(unitRangeM(m) || 0)}`; };
-function losWork() {
-  if (!LOS.on || !userSide || LOS.busy) return;
-  const t0 = performance.now(), live = new Set(); let changed = false;
-  for (const m of losUnits()) {
-    live.add(m);
-    const k = losKey(m), v = LOS.vs.get(m);
-    if (v && v.key === k) continue;
-    if (performance.now() - t0 > 14) continue;
-    try { const s = viewshed(m); s.key = k; LOS.vs.set(m, s); changed = true; } catch (e) { console.warn('viewshed', e); LOS.vs.set(m, { key: k, pts: new Float32Array(0) }); }
+// (re)cast one unit's field from where it is drawn now; obstacles are fetched once per ~60 m of travel
+function losCast(m, v, p, R) {
+  const o = [p.lat, p.lng];
+  if (!v.E || v.R !== R || segMeters(v.eo, o) > 60) { v.E = losObstacles(o, R + 70); v.eo = o; }
+  const kx = MLAT * Math.cos(v.eo[0] * D2R);
+  v.pts = viewshed(v.E, (o[1] - v.eo[1]) * kx, (o[0] - v.eo[0]) * MLAT, R, terrainAt(o) === 'forest');
+  v.lat = p.lat; v.lng = p.lng; v.R = R;
+}
+function losFrame() { requestAnimationFrame(losFrame); if (!document.hidden) losStep(); }
+function losStep() {
+  if (!LOS.on || !userSide) return;
+  const t0 = performance.now(), units = losUnits(), view = map.getBounds().pad(.6);
+  let sig = units.length + '|';
+  const todo = [];
+  for (const m of units) {
+    let v = LOS.vs.get(m); if (!v) { v = {}; LOS.vs.set(m, v); }
+    if (!(v.Rt > t0)) { v.Rc = Math.max(20, Math.min(1600, unitRangeM(m) || 400)); v.Rt = t0 + 400; }   // sight range, re-read a few times a second
+    const p = visLL(m), R = v.Rc;
+    v.p = p; sig += p.lat.toFixed(7) + ',' + p.lng.toFixed(7) + ';';
+    const drift = v.pts ? segMeters([v.lat, v.lng], [p.lat, p.lng]) : Infinity;
+    if (!v.pts || v.R !== R || drift > Math.max(1.5, R * .004)) todo.push([m, v, p, R, (view.contains(p) ? 0 : 1e6) + (v.pts ? -drift : -1e9)]);
   }
-  for (const m of [...LOS.vs.keys()]) if (!live.has(m)) { LOS.vs.delete(m); changed = true; }
-  if (changed) losDraw();
+  if (LOS.vs.size > units.length) { const live = new Set(units); for (const m of [...LOS.vs.keys()]) if (!live.has(m)) LOS.vs.delete(m); }
+  todo.sort((a, b) => a[4] - b[4]);
+  for (const [m, v, p, R] of todo) {
+    if (performance.now() - t0 > 3 && v.pts) break;                 // the rest next frame (a new unit is always cast at once)
+    try { losCast(m, v, p, R); } catch (e) { console.warn('viewshed', e); v.pts = new Float32Array(0); v.lat = p.lat; v.lng = p.lng; v.R = R; }
+    sig += 'c';
+  }
+  if (!LOS.dirty && sig === LOS.last && !todo.length) return;
+  LOS.dirty = false; LOS.last = sig;
+  losDraw();
 }
 function losDraw() {
-  const cv = LOS.cv, size = map.getSize(), pad = Math.round(Math.max(size.x, size.y) * .3), W = size.x + pad * 2, H = size.y + pad * 2;
+  const cv = LOS.cv, size = map.getSize(), pad = Math.round(Math.max(size.x, size.y) * .3), W = size.x + pad * 2, H = size.y + pad * 2, S = LOS.S;
   if (!LOS.on) { cv.width = cv.height = 0; return; }
-  const dpr = 1;
-  if (cv.width !== W) cv.width = W; if (cv.height !== H) cv.height = H;
-  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  const cw = Math.ceil(W * S), ch = Math.ceil(H * S);
+  if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
   L.DomUtil.setPosition(cv, map.containerPointToLayerPoint([-pad, -pad]));
-  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  g.fillStyle = '#fff'; g.filter = 'blur(1.5px)';
+  const g = cv.getContext('2d'); g.setTransform(S, 0, 0, S, 0, 0); g.clearRect(0, 0, W, H);
+  g.fillStyle = '#fff';
   const z = map.getZoom(), b = map.getBounds().pad(.6);
+  g.beginPath();                                                   // one path, one fill: overlapping fields merge without overdraw
   for (const v of LOS.vs.values()) {
-    if (!v.pts?.length || !b.contains([v.lat, v.lng])) continue;
-    const c = map.latLngToContainerPoint([v.lat, v.lng]), k = 256 * 2 ** z / (40075016.686 * Math.cos(v.lat * D2R));
-    g.beginPath();
-    for (let i = 0; i < v.pts.length; i += 2) { const x = c.x + pad + v.pts[i] * k, y = c.y + pad - v.pts[i + 1] * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }
-    g.closePath(); g.fill();
+    if (!v.pts?.length || !v.p || !b.contains(v.p)) continue;
+    const c = map.latLngToContainerPoint(v.p), k = 256 * 2 ** z / (40075016.686 * Math.cos(v.p.lat * D2R)), st = k * v.R * S < 120 ? 4 : 2;   // small on screen: fewer corners
+    for (let i = 0; i < v.pts.length; i += st) { const x = c.x + pad + v.pts[i] * k, y = c.y + pad - v.pts[i + 1] * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.closePath();
   }
-  g.filter = 'none'; g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff3d2'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
+  g.fill('nonzero');
+  g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff6da'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
 }
-map.on('moveend zoomend resize', () => { if (LOS.on) losDraw(); });
+map.on('move zoomend resize viewreset', () => { LOS.dirty = true; });
 map.on('zoomstart', () => map.getContainer().classList.add('los-hide'));
 map.on('zoomend', () => setTimeout(() => map.getContainer().classList.remove('los-hide'), 60));
-setInterval(losWork, 300);
+requestAnimationFrame(losFrame);
 function losToggle(v) {
   LOS.on = v ?? !LOS.on; localStorage.setItem('los_on', LOS.on ? '1' : '0');
   document.getElementById('los-btn')?.classList.toggle('on', LOS.on);
-  if (!LOS.on) LOS.vs.clear(); losDraw(); losWork();
+  if (!LOS.on) LOS.vs.clear(); LOS.dirty = true; losDraw();
 }
 window.losToggle = losToggle;
-LOS.viewshed = viewshed;
+LOS.draw = losDraw; LOS.step = losStep;
+LOS.viewshed = m => { const v = {}, p = visLL(m); losCast(m, v, p, Math.max(20, Math.min(1600, unitRangeM(m) || 400))); return v; };
 GFX.los = LOS;
+
+// ═══ snappy camera: drag / key panning moves the map pane directly and only fires 'move'; the expensive
+// 'moveend' redraws (vector layers, overlays) run when the pan pauses, and every ~third of a screen on long drags ═══
+const PAN = { dx: 0, dy: 0, raf: 0, moving: false, endT: 0, acc: 0 };
+function panFrame() {
+  PAN.raf = 0;
+  const ix = Math.round(PAN.dx), iy = Math.round(PAN.dy); if (!ix && !iy) return;
+  PAN.dx -= ix; PAN.dy -= iy;
+  if (!PAN.moving) { PAN.moving = true; PAN.acc = 0; map.fire('movestart'); }
+  map._rawPanBy(L.point(ix, iy)); map.fire('move');
+  PAN.acc += Math.abs(ix) + Math.abs(iy);
+  const sz = map.getSize(); if (PAN.acc > (sz.x + sz.y) * .3) { PAN.acc = 0; map.fire('moveend'); }
+  clearTimeout(PAN.endT); PAN.endT = setTimeout(() => { if (!PAN.moving) return; PAN.moving = false; map.fire('moveend'); }, 120);
+}
+window.smoothPanBy = (dx, dy) => { PAN.dx += dx; PAN.dy += dy; if (!PAN.raf) PAN.raf = requestAnimationFrame(panFrame); };
 
 // ═══ icons ═══
 const IC = {
