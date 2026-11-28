@@ -1358,13 +1358,17 @@ function _unitBody(side, count, role, mangalHp, ghost, kits) {
   return { cls: 'u-grp', style: `--gw:${gw.toFixed(2)};--gh:${gh.toFixed(2)}`, html: `<div class="u-form">${eq}${figs}</div>` };
 }
 
+// short name on the zoomed-out map symbol
+const _SHORT_NAME = { tank: { red: 'T-72B3', blue: 'T-64BV' }, ifv: { red: 'BMP-2', blue: 'Bradley' }, apc: { red: 'BTR-82A', blue: 'BTR-4E' },
+  infantry: 'Infantry', mortar: 'Mortar', artillery: 'D-30', mavic: 'Mavic', fpv: 'FPV' };
+const _unitShortName = (role, side) => { const n = _SHORT_NAME[role]; return typeof n === 'object' ? n[side] ?? n.red : n ?? role; };
 function soldierIcon(side, count, role = '', mangalHp = null, kits = null) {
   const b = _unitBody(side, count, role, mangalHp, false, kits);
   const label = ROLES[role]?.label ?? role;
   return L.divIcon({
     className: '',
     html: `<div class="soldier-marker ${b.cls} u-${side}" style="${b.style}" title="${label} · ${count}">${b.html}
-        <div class="u-tag">${_GLYPH[role] ?? ''}${count}</div>
+        <div class="u-tag">${_GLYPH[role] ?? ''}<b>${count}</b><span class="u-bars"><i class="ub-m"></i><i class="ub-a"></i></span></div><div class="u-nm">${_unitShortName(role, side)}</div>
         ${mangalHp > 0 ? `<div class="u-mangal">⧦${mangalHp}</div>` : ''}</div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
@@ -2553,12 +2557,7 @@ function executeHEFire(attacker, latlng, opts = {}) {
   const _land = () => {
   if (typeof BAL !== 'undefined' && !_aimHit) BAL.impact({ to: pt, kind: _kind, impact: _isAP ? 'dirt' : attacker._role === 'tank' ? 'heBig' : 'he' });
   const now_he = Date.now();
-  const zone = L.circle(latlng, {
-    radius: splashR, color: _isAP ? '#90a4ae' : '#ff8c00', fill: true,
-    fillColor: _isAP ? '#90a4ae' : '#ff8c00', fillOpacity: 0.30,
-    weight: 2, opacity: 0.85
-  }).addTo(map);
-  setTimeout(() => { try { map.removeLayer(zone); } catch(e) {} }, opts.aimed ? 1200 : Math.max(2000, 5000 / TIME_SCALE));
+  // (the impact shows as the explosion itself — no splash-radius circle)
   if (!opts.aimed) unitLog(attacker, `${_gun?.label ?? 'gun'} ${_isAP ? 'AP' : 'HE'} ground fire`);
   let _fb = null;
   if (opts.aimed) {
@@ -2862,10 +2861,10 @@ const combatTargetHandlers = [];
 function enterCombatMode(mode, actor, rangeKm, arcColor) {
   exitCombatMode();
   combatMode = mode; combatActor = actor;
-  combatArc = L.circle(actor.getLatLng(), {
-    radius: rangeKm * 1000, color: arcColor, fill: true, fillColor: arcColor,
-    fillOpacity: 0.06, weight: 3, opacity: 1
-  }).addTo(map);
+  // aiming modes show only the crosshair (no range disc); a grenade throw shows its 35 m reach
+  if (mode !== 'direct-fire' && mode !== 'burst-fire') combatArc = L.circle(actor.getLatLng(), mode === 'grenade'
+    ? { radius: rangeKm * 1000, color: arcColor, fill: false, weight: 1.5, opacity: .85, dashArray: '4 5', interactive: false }
+    : { radius: rangeKm * 1000, color: arcColor, fill: true, fillColor: arcColor, fillOpacity: 0.06, weight: 3, opacity: 1 }).addTo(map);
   map.getContainer().style.cursor = 'crosshair';
 }
 function exitCombatMode() {
@@ -4215,8 +4214,8 @@ function fightTick(attacker, defender) {
   const _defSurprisePen = _surpriseTick ? 0.35 : 1.0; // defender fires at 35% if still scrambling
   // Symmetric base hit rates — attacker advantage only from surprise or terrain
   // prone units (manual mode "take cover") present a smaller target
-  const atkHit = accuracy * (atkSup ? 0.4 : 1.0) * (1 - fortBonus) * _surpriseMod * (defender._prone ? 0.6 : 1);
-  const defHit = accuracy * (defSup ? 0.28 : 1.0) * _defSurprisePen * (attacker._prone ? 0.6 : 1); // defender equally capable; fortBonus already reduces dCas
+  const atkHit = accuracy * (typeof morAcc === 'function' ? morAcc(attacker) : 1) * (atkSup ? 0.4 : 1.0) * (1 - fortBonus) * _surpriseMod * (defender._prone ? 0.6 : 1);
+  const defHit = accuracy * (typeof morAcc === 'function' ? morAcc(defender) : 1) * (defSup ? 0.28 : 1.0) * _defSurprisePen * (attacker._prone ? 0.6 : 1); // defender equally capable; fortBonus already reduces dCas
 
   if (atkAlive.length) {
     for (const s of atkAlive) { if (s.ammo > 0 && _rng() < atkHit * 0.20) dCas++; }
@@ -4283,7 +4282,7 @@ function fightTick(attacker, defender) {
       const _aLOS = !_losBuildingOnPath(markerPos(attacker), markerPos(defender));
       if (!_aLOS) { attacker._ammo = Math.max(0, attacker._ammo - 1); unitLog(attacker, `${_aGun.label} blocked — building on LOS`); }
       const _aReady = _aLOS && _gunCanFire(attacker, defender);
-      const _aHitP = _aReady ? _aGun.baseHit * _aRangeF * _aCrew * _aImmMod * _aMangal * vehGunAcc(attacker) * (atkSup ? 0.5 : 1.0) * groundVisibilityFactor : 0;
+      const _aHitP = _aReady ? (typeof morAcc === 'function' ? morAcc(attacker) : 1) * _aGun.baseHit * _aRangeF * _aCrew * _aImmMod * _aMangal * vehGunAcc(attacker) * (atkSup ? 0.5 : 1.0) * groundVisibilityFactor : 0;
       // Burst fire (IFV/APC): multiple rounds per tick; drain extra ammo
       const _aBursts = _aGun.burstRounds ?? 1;
       if (_aBursts > 1) attacker._ammo = Math.max(0, attacker._ammo - (_aBursts - 1));
@@ -4325,7 +4324,7 @@ function fightTick(attacker, defender) {
         if (!_dLOS) { defender._ammo = Math.max(0, defender._ammo - 1); }
         if (_dLOS) { defender._turretHdg = bearingDeg(markerPos(defender), markerPos(attacker)); applyUnitOrientation(defender); }
         const _dReady = _dLOS && _gunCanFire(defender, attacker);
-        const _dHitP = _dReady ? _dGun.baseHit * _dRangeF * _dCrew * _dImmMod * vehGunAcc(defender) * (defSup ? 0.4 : 1.0) * groundVisibilityFactor : 0;
+        const _dHitP = _dReady ? (typeof morAcc === 'function' ? morAcc(defender) : 1) * _dGun.baseHit * _dRangeF * _dCrew * _dImmMod * vehGunAcc(defender) * (defSup ? 0.4 : 1.0) * groundVisibilityFactor : 0;
         const _dBursts = _dGun.burstRounds ?? 1;
         if (_dBursts > 1) defender._ammo = Math.max(0, defender._ammo - (_dBursts - 1));
         let _dHits = 0;
@@ -6310,6 +6309,7 @@ map.on('click', (e) => {
   }
   if (combatMode === 'mavic-scan')    { launchMavicScan(combatActor, e.latlng);    exitCombatMode(); return; }
   if (combatMode === 'area-suppress') { executeAreaSuppress(combatActor, e.latlng); return; }
+  if (combatMode === 'grenade') { throwGrenade(combatActor, e.latlng); return; }
   if (combatMode === 'direct-fire') { executeHEFire(combatActor, e.latlng, { aimed: true, feedback: true }); return; }
   if (!drawMode) {
     // Guard: if click originated from a marker (within last 200ms), don't steal focus
@@ -6483,6 +6483,7 @@ setInterval(() => {
 
   // ── unit movement ──
   for (const [marker, state] of movingMarkers) {
+    if (typeof vehDriving === 'function' && vehDriving(marker)) continue;   // vehicles: driven by the physics loop (UI module)
     const { route } = state;
     const prevSeg = state.seg;
     const suppressed = marker._suppressedUntil > Date.now();
@@ -6502,7 +6503,7 @@ setInterval(() => {
       if (_om0 === 0) { clearRoute(marker); showToast(_fortBlockMsg(_ot0, marker._role), '#ef5350'); continue; } }
     // Obstacle slowdown is applied only within a ±30 m zone around each crossing point.
     const _OBST_HZ = 30;
-    let budget = unitSpeedMs(marker) * (suppressed ? 0.4 : 1) * wMult;
+    let budget = (typeof speedFor === 'function' ? speedFor(marker, groundOf(curPt)) : unitSpeedMs(marker)) * (suppressed ? 0.4 : 1) * wMult;
     let _obBlocked = false;
     while (budget > 0 && state.seg < route.length - 1) {
       const _a = route[state.seg], _b = route[state.seg + 1];
@@ -7300,7 +7301,7 @@ function fbPushMySide() {
         ammo: m._ammo != null ? m._ammo : null,
         hp: m._hp != null ? m._hp : null,
         mangalHp: m._mangalHp != null ? m._mangalHp : null,
-        hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone,
+        hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone, mor: m._mor != null ? Math.round(m._mor) : null, brk: !!m._broken,
         parts: partsToStr(m), fire: !!m._fire, sq: m._squadOf ?? null,
       };
     }
@@ -7337,7 +7338,7 @@ function fbSyncAnyUnit(m) {
     ammo: m._ammo != null ? m._ammo : null,
     hp: m._hp != null ? m._hp : null,
     mangalHp: m._mangalHp != null ? m._mangalHp : null,
-    hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone,
+    hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone, mor: m._mor != null ? Math.round(m._mor) : null, brk: !!m._broken,
     parts: partsToStr(m), fire: !!m._fire, sq: m._squadOf ?? null,
   }).catch(function() {});
 }
@@ -7408,6 +7409,7 @@ function fbApplyUnit(d, byUid) {
     // hull/turret orientation and cover posture (manual control on the other client)
     if (d.hdg != null) { existing._heading = d.hdg; existing._turretHdg = d.tur ?? d.hdg; applyUnitOrientation(existing); }
     existing._prone = !!d.prone;
+    if (d.mor != null && existing._side !== userSide) { existing._mor = d.mor; existing._broken = !!d.brk; }
     existing._squadOf = d.sq ?? null;
     if (d.parts) partsFromStr(existing, d.parts);
     if (VEHICLE_GUN[existing._role]) {
@@ -7431,6 +7433,7 @@ function fbApplyUnit(d, byUid) {
     if (d.mangalHp != null) { m2._mangalHp = d.mangalHp; m2.setIcon(soldierIcon(m2._side, m2._count, m2._role, m2._mangalHp)); }
     if (d.parts) partsFromStr(m2, d.parts);
     if (d.sq) m2._squadOf = d.sq;
+    if (d.mor != null) { m2._mor = d.mor; m2._broken = !!d.brk; }
     if (d.hdg != null) { m2._heading = d.hdg; m2._turretHdg = d.tur ?? d.hdg; applyUnitOrientation(m2); }
     if (d.route && d.route.length >= 2) {
       var _rLine2Op = (m2._side !== userSide && !_adminAuthed) ? 0 : 0.95;
@@ -7610,7 +7613,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-SFX9';
+const VERSION = '2026-11-28-MOR10';
   const GLOBAL_RESET_TS = 1795874315875; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -11260,7 +11263,7 @@ function _mcGround(m) {
   return terrainAt(p);
 }
 function _mcVehicle(st, m, dt, K) {
-  const maxF = unitSpeedMs(m), maxR = Math.min(4, maxF * .3), D = VEH_DYN[m._role] ?? VEH_DYN.ifv;
+  const maxF = typeof speedFor === 'function' ? speedFor(m, st._ground ?? 'field') : unitSpeedMs(m), maxR = Math.min(4, maxF * .3), D = VEH_DYN[m._role] ?? VEH_DYN.ifv;
   const thr = (K.has('w') ? 1 : 0) - (K.has('s') ? 1 : 0), v = st.v, av = Math.abs(v), sg = Math.sign(v);
   if ((st._gAt ?? 0) < performance.now() - 400) { st._ground = _mcGround(m); st._gAt = performance.now(); }
   const resist = 9.81 * (D.crr[st._ground] ?? D.crr.field);
@@ -12906,21 +12909,28 @@ const FX = (() => {
     if (q !== dpr) { dpr = q; resize(); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     if (!hidden && parts.length) {
-      for (let i = parts.length - 1; i >= 0; i--) {
-        const p = parts[i], age = (now - p.born) / 1000, t = age / p.life;
-        if (t >= 1) { parts.splice(i, 1); continue; }
-        const dr = p.drag ? (1 - Math.exp(-p.drag * age)) / p.drag : age;               // decelerating throw
-        const e = p.vx * dr + WIND[0] * (p.wind ?? 0) * age, n = p.vy * dr + WIND[1] * (p.wind ?? 0) * age;
-        const pt = map.latLngToContainerPoint(offLL(p.lat, p.lng, e, n));
-        const rad = Math.max(p.minPx ?? 1, (p.r0 + (p.r1 - p.r0) * (1 - (1 - t) * (1 - t))) * k);
-        if (pt.x < -rad || pt.y < -rad || pt.x > W + rad || pt.y > H + rad) continue;
-        g.globalAlpha = p.a0 * Math.min(1, t * (p.fadeIn ?? 8)) * Math.pow(1 - t, p.fade ?? 1.3);
-        g.globalCompositeOperation = p.add ? 'lighter' : 'source-over';
-        const img = SPR[p.t][p.v ?? 0];
-        if (p.rot) { g.save(); g.translate(pt.x, pt.y); g.rotate(p.rot + age * (p.spin ?? 0)); g.drawImage(img, -rad, -rad, rad * 2, rad * 2); g.restore(); }
-        else g.drawImage(img, pt.x - rad, pt.y - rad, rad * 2, rad * 2);
+      // each particle is projected once (world px at zoom 0); per frame: scale, shift, add its drift in metres
+      let j = 0; for (let i = 0; i < parts.length; i++) { const p = parts[i]; if ((now - p.born) / 1000 < p.life) parts[j++] = p; } parts.length = j;
+      const zs = 2 ** map.getZoom(), org = map.getPixelOrigin(), pane = map._getMapPanePos(), ox = pane.x - org.x, oy = pane.y - org.y;
+      const kpm = 256 * zs / (40075016.686 * Math.cos(map.getCenter().lat * D2R));
+      for (const pass of [0, 1]) {                                     // smoke and dust first, then glowing fire / flashes on top
+        g.globalCompositeOperation = pass ? 'lighter' : 'source-over';
+        for (const p of parts) {
+          if (!p.add !== !pass) continue;
+          const age = (now - p.born) / 1000, t = age / p.life;
+          if (p.wx == null) { const w0 = map.project([p.lat, p.lng], 0); p.wx = w0.x; p.wy = w0.y; }
+          const dr = p.drag ? (1 - Math.exp(-p.drag * age)) / p.drag : age;               // decelerating throw
+          const e = p.vx * dr + WIND[0] * (p.wind ?? 0) * age, n = p.vy * dr + WIND[1] * (p.wind ?? 0) * age;
+          const x = p.wx * zs + ox + e * kpm, y = p.wy * zs + oy - n * kpm;
+          const rad = Math.max(p.minPx ?? 1, (p.r0 + (p.r1 - p.r0) * (1 - (1 - t) * (1 - t))) * k);
+          if (x < -rad || y < -rad || x > W + rad || y > H + rad) continue;
+          g.globalAlpha = p.a0 * Math.min(1, t * (p.fadeIn ?? 8)) * Math.pow(1 - t, p.fade ?? 1.3);
+          const img = SPR[p.t][p.v ?? 0];
+          if (p.rot) { const a = p.rot + age * (p.spin ?? 0), c = Math.cos(a) * dpr, sn = Math.sin(a) * dpr; g.setTransform(c, sn, -sn, c, x * dpr, y * dpr); g.drawImage(img, -rad, -rad, rad * 2, rad * 2); }
+          else { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.drawImage(img, x - rad, y - rad, rad * 2, rad * 2); }
+        }
       }
-      g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
     }
     if (parts.length) raf = requestAnimationFrame(frame);
   }
@@ -13075,7 +13085,7 @@ function tick() {
   const firing = new Set(); for (const [atk, f] of activeFights) { firing.add(atk); if (f?.defender) firing.add(f.defender); }
   for (const m of allMarkers) {
     const el = m.getElement(); if (!el) continue;
-    if (movingMarkers.has(m) && manualCtl?.unit !== m) m._glideUntil = now + 1250;
+    if (movingMarkers.has(m) && manualCtl?.unit !== m && !VEHICLE_GUN[m._role]) m._glideUntil = now + 1250;
     const gl = (m._glideUntil ?? 0) > now; if (gl !== !!m._glideOn) { el.classList.toggle('u-glide', gl); m._glideOn = gl; }
     if (el.style.display === 'none') { m._gfxPos = null; m._tkLast = null; continue; }
     const ll = m.getLatLng(), sm = el.firstElementChild;
@@ -13312,6 +13322,25 @@ setInterval(tick, 200);
   .routes-many .route-flow { animation: none !important; }
   /* projectile streaks above the units */
   #tr-canvas { position: absolute; left: 0; top: 0; z-index: 452; pointer-events: none; }
+  /* count tag: morale (coloured by state) and ammunition (amber) as two small vertical bars */
+  .u-tag > b { font-weight: 800; }
+  .u-tag .u-bars { display: flex; gap: 1.5px; align-items: stretch; height: 9px; margin-left: 2px; }
+  .u-tag .u-bars i { position: relative; width: 3px; background: rgba(0,0,0,.5); border-radius: 1px; overflow: hidden; }
+  .u-tag .u-bars i::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; }
+  .u-tag .ub-m::after { height: calc(var(--mor, 1) * 100%); background: var(--morc, #5fc277); }
+  .u-tag .ub-a::after { height: calc(var(--amm, 1) * 100%); background: #e5b440; }
+  .u-nm { display: none; }
+  /* zoomed out: each unit becomes a map symbol — type, strength, morale and ammunition at a glance */
+  .gfx-icons .u-form, .gfx-icons .u-veh .v-art, .gfx-icons .u-eq, .gfx-icons .u-dbadge, .gfx-icons .u-mangal, .gfx-icons .suppressed-ring { display: none !important; }
+  .gfx-icons .soldier-marker { width: 0 !important; height: 0 !important; filter: none !important; box-shadow: none !important; }
+  .gfx-icons .u-tag { top: 50% !important; bottom: auto !important; left: 50%; transform: translate(-50%, -50%); height: 21px; padding: 0 5px 0 4px; gap: 4px;
+    font: 800 11.5px/21px var(--ui-font); border-radius: 5px; border-width: 1.5px; box-shadow: 0 2px 6px rgba(0,0,0,.7); }
+  .gfx-icons .u-tag > svg { width: 14px; height: 14px; }
+  .gfx-icons .u-tag .u-bars { height: 14px; gap: 2px; margin-left: 1px; } .gfx-icons .u-tag .u-bars i { width: 4px; }
+  .gfx-icons .u-nm { display: block; position: absolute; left: 50%; top: 50%; transform: translate(-50%, calc(-100% - 13px)); font: 700 10.5px/1 var(--ui-font);
+    color: #fff; white-space: nowrap; text-shadow: 0 0 2px #000, 0 0 3px #000, 0 1px 3px #000; pointer-events: none; }
+  .gfx-icons .u-msel .u-tag, .gfx-icons .u-psel .u-tag { outline: 2px solid #00e676; outline-offset: 1px; }
+
   /* sound popover */
   #snd-pop { position: fixed; z-index: 9500; display: none; width: 176px; padding: 10px 12px 12px; background: var(--ui-bg); border: 1px solid var(--ui-line2); border-radius: 10px;
     box-shadow: 0 10px 30px rgba(0,0,0,.45); color: var(--ui-text); font: 500 12px/1.3 var(--ui-font); }
@@ -13721,7 +13750,9 @@ function losStep() {
     sig += 'c';
   }
   if (!LOS.dirty && sig === LOS.last && !todo.length) return;
-  LOS.dirty = false; LOS.last = sig;
+  const tn = performance.now();
+  if (!LOS.dirty && !todo.length && tn - (LOS.drawnAt ?? 0) < 33) return;   // gliding units: at most ~30 redraws a second
+  LOS.dirty = false; LOS.last = sig; LOS.drawnAt = tn;
   losDraw();
 }
 function losDraw() {
@@ -13867,14 +13898,14 @@ const ORD = {
   disengage: ['cease', 'Cease fire', 'X'], 'disengage-def': ['cease', 'Break off', 'X'], 'merge-nearest': ['merge', 'Merge', 'M'], regroup: ['regroup', 'Regroup', 'G'],
   'fort-start': ['dig', 'Dig in', 'C'], 'fort-sel': ['dig', 'Dig in', 'C'], 'fort-stop': ['stop', 'Stop digging', 'C'],
   'trench-clear-': ['assault', 'Assault', 'K'], 'embark:': ['board', 'Board', 'B'], bounding: ['overwatch', 'Overwatch', 'O'],
-  'hold-toggle': ['hold', 'Hold', 'H'], prone: ['prone', 'Go prone', 'Z'], 'recon-start': ['recon', 'Recon', 'R'], 'calc-horizon': ['horizon', 'Horizon', ''],
+  'hold-toggle': ['hold', 'Hold', 'H'], prone: ['prone', 'Go prone', 'Z'], pace: ['run', 'Sprint', 'V'], grenade: ['grenade', 'Grenade', 'Q'], 'recon-start': ['recon', 'Recon', 'R'], 'calc-horizon': ['horizon', 'Horizon', ''],
   'bda-start': ['bda', 'Assess', ''], 'bda-abort': ['stop', 'Abort BDA', ''], 'direct-fire': ['aim', 'Aim & fire', 'T'], 'burst-fire-mode': ['burst', 'Burst fire', 'Y'],
   'ammo-ap': ['ap', 'AP', '1'], 'ammo-he': ['he', 'HE', '2'], 'veh-dismount': ['dismount', 'Dismount', 'B'], 'veh-dismount-one:': ['dismount', 'Dismount 1', ''],
   'mangal-install': ['cage', 'Add cage', ''], 'mangal-cancel': ['stop', 'Cancel cage', ''], 'mangal-remove': ['cage', 'Remove cage', ''],
   artillery: ['mission', 'Fire mission', 'F'], 'art-fire-all': ['burst', 'Fire all', 'V'], 'art-cancel': ['stop', 'Cancel', 'X'], 'fpv-strike': ['fpv', 'FPV strike', 'F'],
   scan: ['drone', 'Fly to', 'F'], 'mavic-fly-zone': ['zone', 'Fly zone', 'V'], patrol: ['patrol', 'Patrol', 'P'], 'relaunch-patrol': ['repeat', 'Relaunch', 'L'],
   'mavic-aor-set': ['zone', 'Recon zone', 'N'], 'mavic-aor-clear': ['stop', 'Clear zone', ''], 'toggle-recon': ['repeat', 'Repeat', ''], 'abort-mavic': ['stop', 'Abort', 'X'],
-  'supply-ammo': ['crate', 'Ammo', 'Q'], 'supply-drones': ['crate', 'Drones', 'Q'], 'supply-battery': ['battery', 'Battery', 'Q'], 'toggle-auto-batt': ['bolt', 'Auto swap', ''],
+  'supply-ammo': ['crate', 'Ammo', ''], 'supply-drones': ['crate', 'Drones', ''], 'supply-battery': ['battery', 'Battery', ''], 'toggle-auto-batt': ['bolt', 'Auto swap', ''],
   'establish-antenna': ['antenna', 'Antenna', 'N'], 'cancel-antenna': ['stop', 'Cancel', ''], 'remove-antenna': ['antenna', 'Take down', ''],
   'antenna-dismantle-abort': ['stop', 'Abort', ''], 'antenna-dismantle-': ['wrench', 'Dismantle', ''],
   'convoy-route-plan': ['truck', 'Convoy route', ''], 'convoy-route-clear': ['stop', 'Clear route', ''], 'supply-cancel': ['stop', 'Cancel convoy', ''],
@@ -13889,6 +13920,7 @@ function shortOf(key, label, meta) {
   if (/^Max Fort/.test(label)) return 'Max fort';
   if (key === 'toggle-recon' && /^Stop/.test(label)) return 'Stop repeat';
   if (key === 'prone' && /^Stand/.test(label)) return 'Stand up';
+  if (key === 'pace' && /^Walk/.test(label)) return 'Walk';
   if (meta) return meta[1];
   return label.replace(/[·(—:].*$/, '').trim().split(/\s+/).slice(0, 2).join(' ');
 }
@@ -13898,6 +13930,8 @@ function unitState(m, now, moving) {
   if (m._fire) return ['BURNING', 's-bad']; if (fight) return ['ENGAGED', 's-bad']; if ((m._suppressedUntil ?? 0) > now) return ['SUPPRESSED', 's-warn'];
   if (m._immobilized) return ['IMMOBILISED', 's-warn']; if (moving) return ['MOVING', 's-ok']; if (m._fortifying) return ['DIGGING IN', 's-warn'];
   if ((m._fortLevel ?? 0) > 0) return [String((typeof FORT_LABELS !== 'undefined' && FORT_LABELS[m._fortLevel]) || 'DUG IN').toUpperCase(), 's-ok'];
+  if (m._broken) return ['FALLING BACK', 's-bad'];
+  if ((m._mor ?? 80) < 40) return ['SHAKEN', 's-warn'];
   if (m._conds?.holdPos) return ['HOLDING', '']; if (m._prone) return ['PRONE', '']; return ['READY', ''];
 }
 function bar(label, frac, val, cls, id) {
@@ -13907,14 +13941,17 @@ function bar(label, frac, val, cls, id) {
 function unitCard(m, now, moving) {
   const vm = GFX.model(m._role, m._side), rl = ROLES[m._role]?.label ?? m._role;
   const name = vm?.name ?? (m._role === 'infantry' ? (m._squadOf ? 'Detached team' : 'Rifle squad') : { mortar: 'Mortar crew', artillery: 'Gun crew', mavic: 'Recon drone team', fpv: 'FPV strike team' }[m._role] ?? rl);
-  const sub = vm ? `${rl} · ${vm.L} × ${vm.W} m` : m._role === 'infantry' ? 'Infantry' : rl;
+  const sub = vm ? `${rl} · ${vm.L} × ${vm.W} m` : m._role === 'infantry' ? `Infantry · ${grenadesLeft(m)} grenade${grenadesLeft(m) === 1 ? '' : 's'}` : rl;
   const [st, sc] = unitState(m, now, moving), bars = [];
+  { const mo = morOf(m), lbl = m._broken ? 'BROKEN' : mo >= 65 ? 'STEADY' : mo >= 40 ? 'WAVERING' : mo >= 20 ? 'SHAKEN' : 'BROKEN';
+    bars.push(bar('MORALE', mo / 100, `${lbl} · ${Math.round(mo)}`, mo >= 65 ? 'ok' : mo >= 40 ? 'warn' : 'bad')); }
   const total = m._soldiers?.length || 0;
   if (VEHICLE_GUN[m._role] && typeof vehParts === 'function' && vehParts(m)) {
     const p = vehParts(m), cond = 1 - PART_KEYS.reduce((t, k) => t + (p[k] ?? 0), 0) / (PART_KEYS.length * 3);
     bars.push(bar('CONDITION', cond, `${Math.round(cond * 100)}%`, cond > .66 ? 'ok' : cond > .33 ? 'warn' : 'bad'));
   } else if (total > 1) bars.push(bar('STRENGTH', m._count / total, `${m._count} / ${total}`, 'str'));
   if (m._maxAmmo > 0) { const a = Math.min(m._ammo ?? 0, m._maxAmmo); bars.push(bar('AMMO', a / m._maxAmmo, `${a} / ${m._maxAmmo}`, 'ammo')); }
+  if (isFoot(m) && ((m._stamina ?? 1) < .995 || m._pace === 'sprint')) bars.push(bar('STAMINA', m._stamina ?? 1, `${m._pace === 'sprint' ? 'SPRINTING · ' : ''}${Math.round((m._stamina ?? 1) * 100)}%`, 'batt'));
   if (m._role === 'mavic') bars.push(bar('BATTERY', (m._mavicBattery ?? 0) / 100, `${Math.round(m._mavicBattery ?? 0)}%`, 'batt', 'panel-batt'));
   if (m._role === 'fpv') bars.push(bar('DRONES', Math.min(1, (m._drones ?? 0) / Math.max(1, m._maxDrones ?? 6)), `${m._drones ?? 0}`, 'batt'));
   if ((m._fortLevel ?? 0) > 0 && typeof FORT_MAX !== 'undefined') bars.push(bar('POSITION', m._fortLevel / FORT_MAX, `${m._fortLevel} / ${FORT_MAX}`, 'fort'));
@@ -13947,6 +13984,15 @@ renderPanel = function () {
   if (!moving && !VEHICLE_GUN[m._role] && manualCtl?.unit !== m) {
     const t = { on: "_pa('prone')", label: m._prone ? 'Stand up — move and fire freely' : 'Go prone — harder to see and hit, slower to move', key: 'prone', cls: m._prone ? 'on' : 'tac' };
     const hi = tiles.findIndex(x => x.key === 'hold-toggle'); tiles.splice(hi >= 0 ? hi + 1 : tiles.length, 0, t);
+  }
+  if (isFoot(m) && manualCtl?.unit !== m && !m._broken) {                    // walk / sprint (also on the move)
+    const sp = m._pace === 'sprint', stv = Math.round((m._stamina ?? 1) * 100);
+    const t = { on: "_pa('pace')", label: sp ? `Walk — back to a steady pace (stamina ${stv}%)` : `Sprint — about 2.5× faster, for up to a minute (stamina ${stv}%)`, key: 'pace', cls: sp ? 'on' : 'tac' };
+    const pi = tiles.findIndex(x => x.key === 'prone'); tiles.splice(moving ? Math.min(1, tiles.length) : pi >= 0 ? pi + 1 : tiles.length, 0, t);
+  }
+  if (m._role === 'infantry' && !moving && manualCtl?.unit !== m) {         // hand grenades
+    const gl = grenadesLeft(m), si = tiles.findIndex(x => x.key === 'suppress' || x.key === 'suppress-sel');
+    tiles.splice(si >= 0 ? si + 1 : tiles.length, 0, { on: "_pa('grenade')", label: gl ? `Throw a grenade — ${gl} left in the squad · up to ${GREN_RANGE} m` : 'No grenades left', key: 'grenade', dis: !gl, cls: 'atk' });
   }
   for (const s of [...frag.querySelectorAll('.psec')]) { const n = s.nextElementSibling; if (!n || n.classList.contains('psec')) s.remove(); }
   const notes = [...frag.children].filter(e => e.classList.contains('pb-note'));
@@ -14066,7 +14112,7 @@ document.addEventListener('keydown', e => {
     const base = setMapMode; setMapMode = function (mode) { base.apply(this, arguments); setTimeout(label, 0); };
     label();
   }
-  map.zoomControl?.setPosition('bottomleft');
+  map.zoomControl?.remove();                                     // wheel / pinch zoom only
 }
 
 // ═══ lots on screen: markers well off-screen are switched off (no layout, paint or animation for them);
@@ -14081,7 +14127,7 @@ function cullMarkers() {
 }
 function zoomClasses() {
   const ppm = 256 * 2 ** map.getZoom() / (40075016.686 * Math.cos(map.getCenter().lat * D2R)), mc = map.getContainer();
-  mc.classList.toggle('gfx-far', ppm < 2); mc.classList.toggle('gfx-vfar', ppm < .8);
+  mc.classList.toggle('gfx-far', ppm < 2); mc.classList.toggle('gfx-vfar', ppm < .8); mc.classList.toggle('gfx-icons', ppm < .9);
 }
 map.on('moveend zoomend', () => { cullMarkers(); zoomClasses(); });
 setInterval(cullMarkers, 400); zoomClasses();
@@ -14252,7 +14298,7 @@ GFX.snd = SND;
 // explosion, sound — happens when it gets there, not when it is fired ═══
 const WPN = { rifle: { v: 880, w: 1.1 }, mg: { v: 825, w: 1.3 }, ac: { v: 1000, w: 1.9 }, tankAP: { v: 1650, w: 2.4 }, tankHE: { v: 850, w: 2.4 }, rpg: { v: 145, w: 2 } };
 const TRC = { blue: ['255,90,55', '255,205,170'], red: ['110,255,100', '215,255,205'], cannon: ['255,165,60', '255,240,205'] };
-const TR = { list: [], raf: 0, W: 0, H: 0, zoom: false, trail: 0 };
+const TR = { list: [], gren: [], raf: 0, W: 0, H: 0, zoom: false, trail: 0 };
 TR.cv = document.createElement('canvas'); TR.cv.id = 'tr-canvas'; map.getContainer().appendChild(TR.cv);
 const trResize = () => { const mc = map.getContainer(); TR.W = mc.clientWidth; TR.H = mc.clientHeight; TR.cv.width = TR.W; TR.cv.height = TR.H; TR.cv.style.width = TR.W + 'px'; TR.cv.style.height = TR.H + 'px'; };
 trResize(); map.on('resize', trResize); addEventListener('resize', trResize);
@@ -14279,15 +14325,16 @@ function trFrame(now) {
       g.strokeStyle = `rgba(${t.col[1]},.95)`; g.lineWidth = t.w; g.beginPath(); g.moveTo(tx, ty); g.lineTo(hx, hy); g.stroke();
     } else { g.strokeStyle = 'rgba(255,244,215,.24)'; g.lineWidth = 1; g.beginPath(); g.moveTo(tx, ty); g.lineTo(hx, hy); g.stroke(); }
   }
-  if (TR.list.length) TR.raf = requestAnimationFrame(trFrame);
+  drawGrenades(g, now);
+  if (TR.list.length || TR.gren.length) TR.raf = requestAnimationFrame(trFrame);
 }
 const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
 const shown = u => u && (u._side === userSide || _adminAuthed || u.getElement()?.style.display !== 'none');
 const nearView = ll => map.getBounds().pad(.6).contains(ll);
-function figPoints(m) {                                       // where each drawn soldier stands (or the vehicle)
+function figPoints(m, trueScale) {                            // where each soldier stands (drawn spacing, or true 2.6 m for gameplay)
   const p = visLL(m), base = [p.lat, p.lng];
   if (VEHICLE_GUN[m._role]) return [base];
-  const h = m._cssH ?? m._heading ?? m._idleHdg ?? 0, s = Math.max(FIG_SP, 9 / _pxPerMetre());
+  const h = m._cssH ?? m._heading ?? m._idleHdg ?? 0, s = trueScale ? FIG_SP : Math.max(FIG_SP, 9 / _pxPerMetre());
   return figOffsets(m).map(o => { const [dn, de] = figWorld(o, h, s); return llAdd(base, dn, de); });
 }
 function impactFx(o) {
@@ -14413,6 +14460,399 @@ window._hudClose = () => { closePanel(); selClear(); setStatus(''); };
     if (innerWidth <= 760) tb.classList.add('collapsed');
   }
 }
+
+// ═══ movement speeds by terrain, walk / sprint and stamina ═══
+// m/s on [road, field, forest, built-up]. Foot units walk at a patrol pace with their kit and can sprint
+// (rush) for about a minute before they are spent; vehicles use their real road / cross-country speeds.
+const SPEEDS = {
+  infantry:  { walk: [1.4, 1.2, .8, 1.0],  sprint: [3.6, 3.2, 2.0, 2.6] },
+  mavic:     { walk: [1.3, 1.1, .75, .95], sprint: [3.2, 2.8, 1.8, 2.3] },
+  fpv:       { walk: [1.3, 1.1, .75, .95], sprint: [3.2, 2.8, 1.8, 2.3] },
+  mortar:    { walk: [1.0, .85, .6, .8],   sprint: [2.2, 1.9, 1.2, 1.6] },      // 82 mm mortar carried in three loads
+  artillery: { walk: [.6, .45, .2, .45] },                                    // a 3.2 t D-30 pushed by its crew
+  tank:      { walk: [16.7, 11, 2.8, 8.3] },                                  // T-72B3 / T-64BV: 60 km/h road, ~40 off-road
+  ifv:       { walk: [17.5, 12, 3, 8.3] },                                    // BMP-2 65 km/h, M2A2 61 km/h
+  apc:       { walk: [22.2, 11, 2.5, 10] },                                   // BTR-82A / BTR-4E: 80 km/h road, wheels slow in mud
+};
+const GI = { road: 0, field: 1, forest: 2, urban: 3 };
+function groundOf(p) { return (typeof _roadNear === 'function' && _roadNear(p, 7)) ? 'road' : terrainAt(p); }
+function speedFor(m, g) {
+  const T = SPEEDS[m._role] ?? SPEEDS.infantry, i = GI[g] ?? 1, st = m._stamina ?? 1;
+  let v = (m._pace === 'sprint' && T.sprint && st > 0 ? T.sprint : T.walk)[i];
+  if (VEHICLE_GUN[m._role]) v *= vehMobility(m);
+  else if (m._pace === 'sprint' && st <= 0) v *= .85;                         // spent: they stumble on slower than a walk
+  return v;
+}
+window.speedFor = speedFor; window.groundOf = groundOf;
+unitSpeedMs = m => speedFor(m, 'field');                                     // ETAs and other estimates: cross-country pace
+const isFoot = m => !VEHICLE_GUN[m._role] && m._role !== 'artillery';
+
+// ═══ grenades: infantry only — riflemen carry two, machine gunners and RPG gunners one ═══
+const GREN_RANGE = 35;
+const grenOf = s => s.gren ?? (s.gren = s.kit === 'mg' || s.kit === 'rpg' ? 1 : 2);
+function grenadesLeft(m) { if (m._role !== 'infantry' || !m._soldiers?.length) return 0; _assignKits(m._soldiers); return aliveSoldiers(m).reduce((t, s) => t + grenOf(s), 0); }
+function enterGrenadeMode(m) {
+  if (!grenadesLeft(m)) { showToast('No grenades left', '#ef5350'); return; }
+  enterCombatMode('grenade', m, GREN_RANGE / 1000, '#ffd54f');
+  setStatus(_TOUCH_UI ? 'Grenade: tap a spot within 35 m of the squad' : 'Grenade: click a spot within 35 m of the squad · Esc / RMB to cancel');
+}
+function throwGrenade(m, ll) {
+  exitCombatMode();
+  if (!allMarkers.includes(m)) return;
+  _assignKits(m._soldiers);
+  const pts = figPoints(m, true), al = aliveSoldiers(m), tgt = [ll.lat, ll.lng];
+  let best = -1, bd = 1e9;
+  pts.forEach((p, i) => { const s = al[i]; if (!s || grenOf(s) <= 0) return; const d = segMeters(p, tgt); if (d < bd) { bd = d; best = i; } });
+  if (best < 0) { showToast('No grenades left', '#ef5350'); return; }
+  if (bd > GREN_RANGE) { showToast(`Too far to throw — ${Math.round(bd)} m (max ${GREN_RANGE} m)`, '#ffa726'); return; }
+  al[best].gren--;
+  const from = pts[best]; let to = tgt;
+  const wall = _firstBuildingOnLine(from, to); if (wall) to = wall;            // a wall stops it; it drops there
+  const sd = .6 + bd * .06; to = llAdd(to, gauss() * sd, gauss() * sd);       // nobody throws to the metre
+  const flight = 450 + bd * 30, fuse = 3800;                                  // RGD-5 / F-1: ~3.5–4 s after the lever flies off
+  TR.gren.push({ a: from, b: to, t0: performance.now(), T: flight, end: performance.now() + fuse, H: 1.6 + bd * .07 });
+  if (!TR.raf) TR.raf = requestAnimationFrame(trFrame);
+  if (!movingMarkers.has(m)) { m._heading = bearingDeg(markerPos(m), to); applyUnitOrientation(m); }
+  unitLog(m, `Grenade thrown — ${Math.round(bd)} m${wall ? ' (hit a wall)' : ''}`);
+  setTimeout(() => grenadeBlast(m, to), fuse);
+  if (activePanel === m) renderPanel();
+}
+function grenadeBlast(thrower, to) {
+  const ll = L.latLng(to[0], to[1]);
+  showExplosion(ll, 24); rvAddImpact?.(ll, 'fpv');
+  for (const u of [...allMarkers]) {
+    if (u._removed || VEHICLE_ARMOR[u._role]) continue;
+    const d0 = segMeters(markerPos(u), to); if (d0 > 40) continue;
+    const fl = u._fortLevel ?? 0, cover = (fl > 0 ? Math.max(.2, 1 - fl * .16) : 1) * (terrainAt(markerPos(u)) === 'urban' ? .5 : 1) * (u._prone ? .6 : 1);
+    const pts = figPoints(u, true), al = aliveSoldiers(u);
+    let cas = 0;
+    pts.forEach((p, i) => { if (u._soldiers?.length && !al[i]) return; const d = segMeters(p, to), pk = d < 2.5 ? .6 : d < 7 ? .25 : d < 14 ? .06 : 0;   // RGD-5 / F-1: lethal within ~2–3 m, wounding out to ~15 m if (Math.random() < pk * cover) cas++; });
+    if (d0 < 25) u._suppressedUntil = Math.max(u._suppressedUntil || 0, Date.now() + 8000 / TIME_SCALE);
+    if (cas) {
+      const killed = damageUnit(u, Math.min(cas, u._count));
+      if (allMarkers.includes(thrower) || thrower) unitLog(thrower, `Grenade: ${ROLES[u._role]?.label ?? 'unit'} ${killed ? 'destroyed' : `−${cas}`}${u._side === thrower._side ? ' (friendly!)' : ''}`);
+      if (!killed) fbSyncAnyUnit(u);
+    }
+  }
+}
+window.throwGrenade = throwGrenade;
+// a grenade in flight (arc with its shadow on the ground), then lying there until it goes off
+function drawGrenades(g, now) {
+  if (TR.zoom || !TR.gren.length) return;
+  const k = 256 * 2 ** map.getZoom() / (40075016.686 * Math.cos(map.getCenter().lat * D2R));
+  for (let i = TR.gren.length - 1; i >= 0; i--) {
+    const q = TR.gren[i]; if (now >= q.end) { TR.gren.splice(i, 1); continue; }
+    const u = Math.min(1, (now - q.t0) / q.T), A = map.latLngToContainerPoint(q.a), B = map.latLngToContainerPoint(q.b);
+    const x = A.x + (B.x - A.x) * u, y = A.y + (B.y - A.y) * u, hgt = 4 * q.H * u * (1 - u) * k, r = Math.max(1.8, .05 * k);
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(x + hgt * .4, y + hgt * .55, r, r * .7, 0, 0, 7); g.fill();
+    g.fillStyle = '#3d4130'; g.beginPath(); g.arc(x, y - hgt, r, 0, 7); g.fill(); g.lineWidth = 1; g.strokeStyle = 'rgba(0,0,0,.75)'; g.stroke();
+  }
+}
+IC.grenade = '<ellipse cx="11" cy="14.5" rx="6" ry="6.8"/><path d="M8.5 7.8h5M11 7.8V5h4.5l2 2"/><path d="M7.5 13h7M7.5 16.2h7"/>';
+IC.run = '<circle cx="15.5" cy="4.5" r="1.9"/><path d="M7 21l3.5-6 3 2.5V22M10.5 15l1.5-5.5 4.5 2.5 3-1M12 9.5l-4 .5-2.5 3"/>';
+
+// ═══ morale ═══
+// 0–100 per unit. Falls with casualties (own and nearby friends'), nearby blasts, being suppressed or under fire,
+// hits on their vehicle, a burning vehicle, running low on ammunition and being cut off; recovers while out of
+// contact, faster when dug in, near friends or friendly armour, and with resupply; rises when the enemy is
+// seen taking losses. Effects: accuracy (≈ −25% at 40, −35% when broken); below 40 a unit is shaken — it won't
+// start attacks and goes to ground under fire; below 20 it breaks — drops out of its firefights and falls back
+// ~300 m from the enemy, deaf to orders until it rallies above 35.
+const hashStr = s => { let h = 0; for (const ch of String(s ?? '')) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h); };
+function morOf(m) { if (m._mor == null) m._mor = 68 + hashStr(m._uid) % 17; return m._mor; }
+function morAcc(m) { return .55 + .45 * morOf(m) / 100; }
+window.morOf = morOf; window.morAcc = morAcc;
+const mine = m => m._side === userSide || _adminAuthed;
+function morAdd(m, d) {
+  if (!m || m._removed || !allMarkers.includes(m)) return;
+  const b = morOf(m); m._mor = Math.max(0, Math.min(100, b + d));
+  if (d < 0 && m._mor < 20 && !m._broken) morBreak(m);
+  else if (m._broken && m._mor >= 35) morRally(m);
+}
+function nearestThreat(m) {
+  const p = markerPos(m);
+  for (const [a, f] of activeFights) { if (a === m && f?.defender) return markerPos(f.defender); if (f?.defender === m) return markerPos(a); }
+  let best = null, bd = 1200;
+  for (const e of allMarkers) { if (e._side === m._side || e._removed) continue; const d = segMeters(p, markerPos(e)); if (d < bd) { bd = d; best = markerPos(e); } }
+  return best;
+}
+function morBreak(m) {
+  m._broken = true;
+  for (const [a, f] of [...activeFights]) if (a === m || f?.defender === m) endFight(a);
+  if (!mine(m) || !allMarkers.includes(m)) return;
+  const p = markerPos(m), th = nearestThreat(m);
+  const away = th ? (bearingDeg(th, p)) : ((m._heading ?? 0) + 180) % 360;
+  let dest = null;
+  for (const dist of [300, 200, 120, 60]) { const q = llAdd(p, Math.cos(away * D2R) * dist, Math.sin(away * D2R) * dist); if (pointInBoundary(q[0], q[1])) { dest = q; break; } }
+  if (isFoot(m)) { m._pace = 'sprint'; m._prone = false; m.getElement()?.querySelector('.soldier-marker')?.classList.remove('u-prone'); }
+  if (dest) { m._figOff = null; assignRoute(m, [p, dest]); }
+  unitLog(m, 'Morale broken — falling back');
+  showToast(`${GFX.model(m._role, m._side)?.name ?? ROLES[m._role]?.label ?? 'Unit'} broke under fire and is falling back`, '#ef5350', 6000);
+  fbSyncAnyUnit(m);
+}
+function morRally(m) {
+  m._broken = false; if (isFoot(m)) m._pace = 'walk';
+  unitLog(m, 'Rallied — taking orders again');
+  if (mine(m)) showToast(`${ROLES[m._role]?.label ?? 'Unit'} has rallied`, '#69f0ae');
+}
+// casualties: the unit itself, friends who see it, the enemy who sees it happen
+{ const base = damageUnit;
+  damageUnit = function (u, cas) {
+    const n0 = Math.max(1, u?._count ?? 1), p = u ? markerPos(u) : null, side = u?._side, veh = !!VEHICLE_ARMOR[u?._role];
+    const dead = base.apply(this, arguments);
+    if (!u || !(cas > 0)) return dead;
+    u._lastHitAt = Date.now();
+    if (!dead) morAdd(u, -(cas / n0) * 55 - cas * 2);
+    for (const o of allMarkers) {
+      if (o === u || o._removed) continue;
+      const d = segMeters(markerPos(o), p);
+      if (o._side === side) { if (d < (dead ? 350 : 220)) morAdd(o, dead ? (veh ? -14 : -10) : -Math.min(8, cas * 1.5)); }
+      else if (d < 600) morAdd(o, dead ? 4 : Math.min(5, cas));
+    }
+    return dead;
+  }; }
+// hits on a vehicle shake the crew even when nothing gets through
+{ const base = applyVehicleHit;
+  applyVehicleHit = function (t, res) { const r = base.apply(this, arguments); if (t && res) morAdd(t, res.penetrated ? -18 : -6); return r; }; }
+// blasts nearby
+{ const base = showExplosion;
+  showExplosion = function (ll, sizePx) {
+    base.apply(this, arguments);
+    const s = sizePx ?? 60, R = s <= 16 ? 0 : s <= 30 ? 25 : s <= 45 ? 40 : s <= 65 ? 70 : 110, k = s > 60 ? 14 : 8;
+    if (!R) return;
+    const c = [ll.lat ?? ll[0], ll.lng ?? ll[1]];
+    for (const u of allMarkers) {
+      const d = segMeters(markerPos(u), c); if (d > R) continue;
+      morAdd(u, -k * (1 - d / R) * (VEHICLE_ARMOR[u._role] ? .35 : 1) * (1 - .1 * (u._fortLevel ?? 0)));
+    }
+  }; }
+// merged teams pool their morale (and steady each other); detached teams keep their squad's
+{ const base = _mergeInto;
+  _mergeInto = function (root, o) {
+    const r = morOf(root), om = morOf(o), rc = root._count, oc = o._count;
+    base.apply(this, arguments);
+    if (allMarkers.includes(root)) root._mor = Math.min(100, (r * rc + om * oc) / Math.max(1, rc + oc) + 3);
+  }; }
+{ const base = detachSoldiers;
+  detachSoldiers = function (m) { const nm = base.apply(this, arguments); if (nm && nm !== m) { nm._mor = morOf(m); nm._pace = m._pace; nm._stamina = m._stamina; } return nm; }; }
+// shaken units won't start attacks; broken ones won't take orders at all
+{ const base = window._pa;
+  window._pa = function (action) {
+    const m = activePanel;
+    if (m && (action === 'attack' || action === 'attack-sel' || action === 'bounding' || action.startsWith('trench-clear-'))) {
+      if (m._broken) { showToast('The unit is broken and falling back — it will not attack', '#ef5350'); return; }
+      if (morOf(m) < 40) { showToast(`Too shaken to attack (morale ${Math.round(morOf(m))}) — let them recover first`, '#ffa726'); return; }
+    }
+    if (action === 'pace' && m) {
+      const v = m._pace === 'sprint' ? 'walk' : 'sprint';
+      for (const u of new Set([m, ...selectedMarkers])) if (allMarkers.includes(u) && isFoot(u) && !u._broken) u._pace = v;
+      renderPanel(); return;
+    }
+    if (action === 'grenade' && m) { enterGrenadeMode(m); return; }
+    return base.apply(this, arguments);
+  }; }
+{ const base = _orderUnits;
+  _orderUnits = function () {
+    const all = base.apply(this, arguments), ok = all.filter(m => !m._broken);
+    if (ok.length < all.length && Date.now() - (_orderUnits._warned ?? 0) > 4000 && (_orderUnits._warned = Date.now())) showToast(`${all.length - ok.length} unit${all.length - ok.length > 1 ? 's are' : ' is'} broken and falling back — orders ignored until they rally`, '#ef5350');
+    return ok;
+  }; }
+// once a second: suppression, fire, low ammo, isolation, recovery, stamina; meters on the markers
+setInterval(() => {
+  const now = Date.now();
+  const fighting = new Set(); for (const [a, f] of activeFights) { fighting.add(a); if (f?.defender) fighting.add(f.defender); }
+  const pos = allMarkers.map(m => markerPos(m));
+  allMarkers.forEach((m, i) => {
+    if (m._removed) return;
+    const mor = morOf(m), veh = !!VEHICLE_ARMOR[m._role], sup = (m._suppressedUntil ?? 0) > now;
+    let d = 0, friends = 0, armour = false;
+    for (let j = 0; j < allMarkers.length; j++) {
+      const o = allMarkers[j]; if (j === i || o._side !== m._side) continue;
+      const dy = (pos[j][0] - pos[i][0]) * 111320, dx = (pos[j][1] - pos[i][1]) * 74900, d2 = dx * dx + dy * dy;
+      if (d2 < 300 * 300) { friends++; if (VEHICLE_ARMOR[o._role] && d2 < 200 * 200) armour = true; }
+    }
+    if (sup) d -= veh ? .4 : 1;
+    if (fighting.has(m)) d -= .15;
+    if (m._fire) d -= 2;
+    if (veh && m._immobilized) d -= .1;
+    if (m._maxAmmo > 0 && (m._ammo ?? 0) / m._maxAmmo < .15 && mor > 35) d -= .1;
+    if (!friends && mor > 50) d -= .04;
+    if ((m._ammo ?? 0) > (m._morAmmo ?? m._ammo ?? 0)) d += 3;              // resupplied
+    m._morAmmo = m._ammo;
+    const quiet = !sup && !fighting.has(m) && now - (m._lastHitAt ?? 0) > 30000;
+    if (quiet) {
+      const cap = Math.min(100, 68 + hashStr(m._uid) % 17 + 5 * (m._fortLevel ?? 0) + (friends ? 5 : 0) + (armour && !veh ? 4 : 0));
+      if (mor < cap) d += Math.min(cap - mor, .25 * ((m._fortLevel ?? 0) > 0 ? 1.5 : 1) + (friends ? .1 : 0));
+    }
+    if (d) morAdd(m, d);
+    // shaken infantry goes to ground when the fire comes in
+    if (isFoot(m) && mine(m) && morOf(m) < 40 && (sup || fighting.has(m)) && !m._prone && !movingMarkers.has(m) && manualCtl?.unit !== m) {
+      m._prone = true; m.getElement()?.querySelector('.soldier-marker')?.classList.add('u-prone'); unitLog(m, 'Shaken — went to ground');
+    }
+    // stamina: about a minute of sprinting; back at a walk it returns in two, faster when they stop
+    if (isFoot(m)) {
+      const mv = movingMarkers.has(m), sp = m._pace === 'sprint' && mv, s0 = m._stamina ?? 1;
+      m._stamina = Math.max(0, Math.min(1, s0 + (sp ? -1 / 60 : mv ? 1 / 150 : 1 / 60)));
+      if (sp && s0 > 0 && m._stamina <= 0 && mine(m)) { unitLog(m, 'Exhausted — slowing down'); if (activePanel === m) renderPanel(); }
+      if (m._stamina <= 0 && sp) morAdd(m, -.05);
+    }
+    meters(m);
+  });
+}, 1000);
+// morale + ammo bars on every marker (vertical, next to the count)
+function meters(m) {
+  const el = m.getElement?.()?.querySelector('.soldier-marker'); if (!el) return;
+  const mo = Math.round(morOf(m)) / 100, am = m._maxAmmo > 0 ? Math.round(Math.min(1, (m._ammo ?? 0) / m._maxAmmo) * 100) / 100 : 1;
+  if (el._mo !== mo) { el._mo = mo; el.style.setProperty('--mor', mo); el.style.setProperty('--morc', mo >= .65 ? '#5fc277' : mo >= .4 ? '#e2c044' : mo >= .2 ? '#eb8a3c' : '#ef5a50'); }
+  if (el._am !== am) { el._am = am; el.style.setProperty('--amm', am); }
+}
+{ const base = _restoreUnitDom; _restoreUnitDom = function (m) { base(m); try { meters(m); } catch (e) {} }; }
+GFX.morale = { morOf, morAdd, meters };
+
+// ═══ vehicles on a route drive like a driver would: power-limited acceleration, top speed by terrain,
+// turn rate limited by speed (tracked hulls can pivot, wheeled ones need way on), slowing for corners and
+// braking to stop at the end. Leaving manual control or a cancelled route lets the vehicle roll to a halt. ═══
+const LAT_ACC = { tank: 3.2, ifv: 3.6, apc: 4.0 };     // sideways acceleration (m/s²) a driver takes
+const PIVOT = { tank: 32, ifv: 40, apc: 0 };           // deg/s turning on the spot (tracks); wheels need speed
+const MIN_R = { tank: 0, ifv: 0, apc: 9 };             // BTR turning radius ~9–10 m
+const COAST = new Map();
+const wrap180 = a => ((a + 540) % 360) - 180;
+const projT = (p, a, b) => { const kx = Math.cos(a[0] * D2R), ax = (b[1] - a[1]) * kx, ay = b[0] - a[0], px = (p[1] - a[1]) * kx, py = p[0] - a[0], L2 = ax * ax + ay * ay; return L2 ? (px * ax + py * ay) / L2 : 1; };
+const lerpLL = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+function pointAhead(R, seg, p, dist) {                 // the route point `dist` metres past p's projection
+  let s = seg, t = Math.max(0, Math.min(1, projT(p, R[s], R[s + 1]))), left = dist;
+  while (s < R.length - 1) {
+    const L0 = segMeters(R[s], R[s + 1]), rem = L0 * (1 - t);
+    if (rem >= left) return lerpLL(R[s], R[s + 1], t + left / (L0 || 1));
+    left -= rem; s++; t = 0;
+  }
+  return R[R.length - 1];
+}
+function routeLeft(R, seg, p) { let d = segMeters(p, R[seg + 1]); for (let i = seg + 1; i < R.length - 1; i++) d += segMeters(R[i], R[i + 1]); return d; }
+// may a vehicle roll from → to (outside manual control)?
+function drivePassable(m, from, to) {
+  if (!pointInBoundary(to[0], to[1])) return false;
+  if (terrainAt(to) === 'urban' && terrainAt(from) !== 'urban') return false;
+  if (houseAt(to, 1.8) && !houseAt(from, 1.8)) return false;
+  const wt = waterAt(to); if (wt && !nearBridge(to) && waterSpeedMult(wt, m._role) === 0) return false;
+  const ob = _segObstacle(from, to); if (ob && obstacleSpeedMult(ob, m._role) === 0) return false;
+  return true;
+}
+function vehStep(m, h, step) { const p = markerPos(m), r = h * D2R; return llAdd(p, Math.cos(r) * step, Math.sin(r) * step); }
+function driveVehicle(m, st, dt, now) {
+  if (m._conds?.holdPos) { clearRoute(m); return; }
+  const R = st.route, D = VEH_DYN[m._role] ?? VEH_DYN.ifv, role = m._role;
+  if (st.v == null) { const c = COAST.get(m); st.v = c ? Math.max(0, c.v) : 0; COAST.delete(m); }
+  if (st.seg >= R.length - 1) { arrive(m, st); return; }
+  let p = markerPos(m);
+  if (!(st._gT > now)) {                               // ground, water, obstacles: a few times a second
+    st._gT = now + 350; st._g = groundOf(p);
+    const wt = waterAt(p); st._wm = waterSpeedMult(wt, role);
+    if (st._wm === 0) { clearRoute(m); showToast('Unit blocked — impassable water obstacle!', '#ef5350'); return; }
+    st._om = 1;
+    const cr = _firstCrossingInfo(R, st.seg);
+    if (cr) {
+      const om = obstacleSpeedMult(cr.type, role), cp = lerpLL(R[st.seg], R[st.seg + 1], cr.t), dc = segMeters(p, cp);
+      if (om === 0 && dc < 25) { clearRoute(m); showToast(_fortBlockMsg(cr.type, role), '#ef5350'); return; }
+      if (dc < 30) st._om = om;
+    }
+  }
+  // move on to the next leg once this one is behind us
+  while (st.seg < R.length - 1) {
+    const t = projT(p, R[st.seg], R[st.seg + 1]);
+    if (t >= 1 || (st.seg < R.length - 2 && segMeters(p, R[st.seg + 1]) < Math.max(3, st.v * .9))) { st.seg++; st._hd = true; } else break;
+  }
+  if (st.seg >= R.length - 1) { arrive(m, st); return; }
+  const dEnd = routeLeft(R, st.seg, p);
+  if (dEnd < 1.2 && st.v < 1) { arrive(m, st); return; }
+  let h = m._heading ?? bearingDeg(R[st.seg], R[st.seg + 1]);
+  const look = dEnd < 8 ? R[R.length - 1] : pointAhead(R, st.seg, p, Math.max(6, Math.min(28, 5 + st.v * 1.1)));
+  const err = wrap180(bearingDeg(p, look) - h), v = st.v;
+  // how fast the hull can turn now
+  const trn = VEH_PARTS.transmission.turn[vehParts(m)?.transmission ?? 0] ?? 1;
+  const grip = v > .3 ? LAT_ACC[role] / v * 57.3 : Infinity;               // deg/s before the hull slides
+  const wMax = MIN_R[role] ? Math.min(v / MIN_R[role] * 57.3, grip) * trn    // wheels: turning circle at this speed
+                           : Math.min(PIVOT[role] * trn, grip);              // tracks: pivot rate, then grip
+  const w = Math.max(-wMax, Math.min(wMax, err * 2.4));
+  h = (h + w * dt + 360) % 360;
+  // speed wanted: terrain, heading error, the next corner, the end of the route
+  const vTer = speedFor(m, st._g ?? 'field') * (st._wm ?? 1) * (st._om ?? 1) * ((m._suppressedUntil ?? 0) > Date.now() ? .75 : 1);
+  const creep = MIN_R[role] ? 2 : 1;
+  let want = Math.max(creep, vTer * Math.max(.12, 1 - Math.abs(err) / 80));
+  if (st.seg < R.length - 2) {
+    const th = Math.abs(wrap180(bearingDeg(R[st.seg + 1], R[st.seg + 2]) - bearingDeg(R[st.seg], R[st.seg + 1]))), dV = segMeters(p, R[st.seg + 1]);
+    const vc = Math.max(creep, vTer * Math.max(.12, 1 - th / 110));
+    want = Math.min(want, Math.sqrt(vc * vc + 2 * 1.8 * dV));
+  }
+  want = Math.min(want, vTer, Math.sqrt(2 * 1.6 * Math.max(0, dEnd - .8)));
+  const resist = 9.81 * (D.crr[st._g] ?? D.crr.field);
+  let a = 0;
+  if (v < want - .05) { const P = D.kw * 1000 * D.eff * vehMobility(m); a = Math.max(.15, Math.min(D.aMax, P / (D.t * 1000 * Math.max(v, 1.2))) - resist); }
+  else if (v > want + .05) a = -Math.min(D.brake * .6, 1 + (v - want) * 1.2);
+  let nv = v + a * dt; if (a > 0 && nv > want) nv = want; if (a < 0 && nv < want) nv = want;
+  st.v = Math.max(0, nv);
+  // move; if the shortcut would clip a house, a fence line or water, follow the route line exactly
+  const step = st.v * dt;
+  if (step > 0) {
+    let q = vehStep(m, h, step);
+    if (!drivePassable(m, p, q)) { q = pointAhead(R, st.seg, p, step); h = bearingDeg(p, q); }
+    m.setLatLng(q);
+  }
+  m._heading = h;
+  if (!activeFights.has(m)) m._turretHdg = h;
+  applyUnitOrientation(m);
+  if (st._hd || !(st._lineT > now)) { st._lineT = now + 300; rebuildLine(st); if (st._hd) { rebuildHandles(st); st._hd = false; } }
+}
+function arrive(m, st) {
+  m.setLatLng(st.route[st.route.length - 1]); st.v = 0;
+  unitLog(m, 'Arrived at destination');
+  clearRoute(m); checkOccupyFortPosition(m); _onUnitArrived(m);
+}
+function coastVehicle(m, c, dt) {
+  if (!allMarkers.includes(m) || movingMarkers.has(m) || manualCtl?.unit === m) { COAST.delete(m); return; }
+  const D = VEH_DYN[m._role] ?? VEH_DYN.ifv, av = Math.abs(c.v), sg = Math.sign(c.v);
+  if (!(c.gT > performance.now())) { c.gT = performance.now() + 400; c.g = groundOf(markerPos(m)); }
+  c.ramp = Math.min(1, (c.ramp ?? 0) + dt / .9);
+  const a = 9.81 * (D.crr[c.g] ?? D.crr.field) + D.eng * (.6 + av / 8) + D.drv * c.ramp * Math.min(1, .3 + av / 2.5);
+  const nv = av - a * dt;
+  if (nv <= .02) { COAST.delete(m); fbSyncUnit(m); saveState(); return; }
+  c.v = sg * nv;
+  const p = markerPos(m), q = vehStep(m, m._heading ?? 0, c.v * dt);
+  if (!drivePassable(m, p, q)) { COAST.delete(m); fbSyncUnit(m); return; }
+  m.setLatLng(q);
+}
+let lastDrive = performance.now();
+setInterval(() => {
+  const now = performance.now(); let dt = Math.min(5, (now - lastDrive) / 1000); lastDrive = now;
+  if (dt <= 0) return;
+  const n = Math.max(1, Math.ceil(dt / .1)), h = dt / n;
+  for (let k = 0; k < n; k++) {
+    for (const [m, st] of movingMarkers) if (VEHICLE_GUN[m._role] && manualCtl?.unit !== m) { try { driveVehicle(m, st, h, now); } catch (e) { console.warn('drive', e); } }
+    for (const [m, c] of COAST) coastVehicle(m, c, h);
+  }
+}, 50);
+window.vehDriving = m => !!VEHICLE_GUN[m?._role];
+// keep the speed when a new route replaces the old one; a cancelled route brakes to a halt instead of stopping dead
+{ const base = assignRoute;
+  assignRoute = function (marker) {
+    const old = movingMarkers.get(marker), v0 = old?.v ?? COAST.get(marker)?.v;
+    const r = base.apply(this, arguments);
+    const nst = movingMarkers.get(marker); if (nst && v0 > 0 && VEHICLE_GUN[marker._role]) { nst.v = v0; COAST.delete(marker); }
+    return r;
+  }; }
+{ const base = clearRoute;
+  clearRoute = function (marker) {
+    const st = movingMarkers.get(marker);
+    if (st && VEHICLE_GUN[marker._role] && st.v > .5 && allMarkers.includes(marker)) COAST.set(marker, { v: st.v });
+    return base.apply(this, arguments);
+  }; }
+{ const base = exitManual;
+  exitManual = function () {
+    const st = manualCtl;
+    const r = base.apply(this, arguments);
+    if (st?.kind === 'vehicle' && Math.abs(st.v ?? 0) > .3 && allMarkers.includes(st.unit) && !movingMarkers.has(st.unit)) COAST.set(st.unit, { v: st.v });
+    return r;
+  }; }
 })();
 
 </script>
