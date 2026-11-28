@@ -35,7 +35,7 @@
       padding: 0 4px 0 2px; height: 13px; border-radius: 3px; font: 800 9px/13px system-ui, 'Segoe UI', sans-serif; color: #fff;
       white-space: nowrap; border: 1px solid rgba(255,255,255,.55); box-shadow: 0 1px 3px rgba(0,0,0,.7); pointer-events: auto; cursor: pointer; }
     .u-tag > svg { width: 11px; height: 11px; }
-    .u-blue .u-tag { background: #1f63c9; } .u-red .u-tag { background: #c42f26; }
+    .u-blue .u-tag { background: #1a52b0; } .u-red .u-tag { background: #c42f26; }
     .u-mangal { position: absolute; top: -4px; right: -6px; background: #ff9500; color: #000; font: 900 7px/1 sans-serif;
       padding: 1px 3px; border-radius: 2px; pointer-events: none; }
     /* selection (LMB / box): bright green rings round every selected soldier, outline round vehicles */
@@ -1368,7 +1368,7 @@ function soldierIcon(side, count, role = '', mangalHp = null, kits = null) {
   return L.divIcon({
     className: '',
     html: `<div class="soldier-marker ${b.cls} u-${side}" style="${b.style}" title="${label} · ${count}">${b.html}
-        <div class="u-tag">${_GLYPH[role] ?? ''}<b>${count}</b><span class="u-bars"><i class="ub-m"></i><i class="ub-a"></i></span></div><div class="u-nm">${_unitShortName(role, side)}</div>
+        <div class="u-tag">${_GLYPH[role] ?? ''}<b>${count}</b><span class="u-bars"><i class="ub-m"></i><i class="ub-a"></i></span></div><div class="u-nm">${_unitShortName(role, side)} (${count})</div><div class="u-sym r-${role} s-${side}${role === 'infantry' && count > 1 ? ' multi' : ''}"></div><div class="u-sbars"><i class="ub-m"></i><i class="ub-a"></i></div>
         ${mangalHp > 0 ? `<div class="u-mangal">⧦${mangalHp}</div>` : ''}</div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
@@ -2573,7 +2573,7 @@ function executeHEFire(attacker, latlng, opts = {}) {
       unitLog(attacker, `${_gun?.label ?? 'gun'} ${_isAP ? 'AP' : 'HE'} · ${_rng} m · ${_blocked ? 'hit a building' : 'impact on the ground'}`);
       _fb = { msg: _blocked ? 'Round hit a building in the line of fire' : `Miss — round landed ${_rng} m out`, col: '#90a4ae' };
     }
-    if (opts.feedback === true || (opts.feedback === 'hits' && _aimHit)) _fireToast(_fb.msg, _fb.col);
+    if (_aimHit && (opts.feedback === true || opts.feedback === 'hits')) _fireToast(_fb.msg, _fb.col);   // hits only, never a 'miss' popup
   }
   for (const tgt of [...allMarkers]) {
     if (tgt._side === attacker._side) continue;
@@ -2959,8 +2959,8 @@ function showPanelRange(m) {
       weight: 2, opacity: 0.55, dashArray: '5 10'
     }).addTo(map);
   }
-  // Vehicle view cone: forward spotting arc based on hull heading
-  if (VEHICLE_GUN[m._role]) {
+  // (the vehicle's view cone is part of the line-of-sight wash now)
+  if (false) {
     const _coneHdg = m._heading ?? 0;
     const _coneRng = { tank: 2000, ifv: 1200, apc: 800 }[m._role] ?? 800;
     const _coneHalf = { tank: 30, ifv: 60, apc: 75 }[m._role] ?? 60;
@@ -4238,7 +4238,7 @@ function fightTick(attacker, defender) {
     const distLabel = distM < 100 ? 'close range' : distM < 300 ? 'medium range' : 'long range';
     unitLog(attacker, `Exchange vs ${ROLES[defender._role]?.label ?? 'enemy'} (${distLabel}): inconclusive`);
     if (defResponding) unitLog(defender, `Exchange vs ${ROLES[attacker._role]?.label ?? 'enemy'} (${distLabel}): inconclusive`);
-    showToast(`Firefight at ${Math.round(distM)}m — no effect`, '#888');
+    // (no popup for an exchange without effect — it is in the unit log)
     if (activePanel === attacker || activePanel === defender) renderPanel();
     return;
   }
@@ -4365,7 +4365,7 @@ function fightTick(attacker, defender) {
   const msg = `Firefight at ${Math.round(distM)}m! Enemy: −${dCas}${dDestroyed?' ✗':''}  Friendly: −${aCas}${aDestroyed?' ✗':''}`;
   unitLog(attacker, `Exchange vs ${ROLES[defender._role]?.label ?? 'enemy'} at ${Math.round(distM)}m: we −${aCas}${aDestroyed?' (destroyed)':''}, they −${dCas}${dDestroyed?' (destroyed)':''}`);
   unitLog(defender, `Exchange vs ${ROLES[attacker._role]?.label ?? 'enemy'} at ${Math.round(distM)}m: we −${dCas}${dDestroyed?' (destroyed)':''}, they −${aCas}${aDestroyed?' (destroyed)':''}`);
-  showToast(msg, '#ef9a9a');
+  if (dCas || aCas || aDestroyed || dDestroyed) showToast(msg, '#ef9a9a');
   if (aDestroyed || dDestroyed) { endFight(attacker); return; }
   if (VEHICLE_GUN[attacker._role] && (attacker._fireMode ?? 'auto') === 'single') { endFight(attacker); return; }
   if (activePanel === attacker || activePanel === defender) renderPanel();
@@ -7613,7 +7613,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-MOR11';
+const VERSION = '2026-11-28-SYM12';
   const GLOBAL_RESET_TS = 1795874315875; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -13340,6 +13340,25 @@ setInterval(tick, 200);
   .gfx-icons .u-nm { display: block; position: absolute; left: 50%; top: 50%; transform: translate(-50%, calc(-100% - 13px)); font: 700 10.5px/1 var(--ui-font);
     color: #fff; white-space: nowrap; text-shadow: 0 0 2px #000, 0 0 3px #000, 0 1px 3px #000; pointer-events: none; }
   .gfx-icons .u-msel .u-tag, .gfx-icons .u-psel .u-tag { outline: 2px solid #00e676; outline-offset: 1px; }
+  /* map symbols (units too small to see): silhouette, "Name (n)" above, morale + ammo bars on the left */
+  .u-sym, .u-sbars { display: none; }
+  .gfx-icons .u-tag { display: none !important; }
+  .gfx-icons .u-sym { display: block; position: absolute; left: 50%; top: 50%; width: 48px; height: 33px; transform: translate(-50%, -50%);
+    background: center / contain no-repeat; pointer-events: auto; cursor: pointer; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.75)); }
+  .gfx-icons .u-sym.r-infantry { width: 44px; height: 30px; }
+  .gfx-icons .u-sbars { display: flex; position: absolute; left: 50%; top: 50%; height: 30px; gap: 2px; transform: translate(calc(-50% - 33px), -50%); pointer-events: none; }
+  .gfx-icons .u-sbars i { position: relative; width: 5px; background: rgba(0,0,0,.55); box-shadow: 0 0 0 1px rgba(0,0,0,.8); }
+  .gfx-icons .u-sbars i::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; }
+  .u-sbars .ub-m::after { height: calc(var(--mor, 1) * 100%); background: var(--morc, #5fc277); }
+  .u-sbars .ub-a::after { height: calc(var(--amm, 1) * 100%); background: #e8c53a; }
+  .gfx-icons .u-nm { transform: translate(-50%, calc(-100% - 19px)); font: 700 14px/1 var(--ui-font); letter-spacing: .01em;
+    text-shadow: 1px 0 1px #000, -1px 0 1px #000, 0 1px 1px #000, 0 -1px 1px #000, 0 1px 3px rgba(0,0,0,.8); }
+  .gfx-icons .u-msel .u-sym::after, .gfx-icons .u-psel .u-sym::after { content: ''; position: absolute; inset: -5px -4px;
+    background: linear-gradient(#00e676, #00e676) left top / 8px 2px no-repeat, linear-gradient(#00e676, #00e676) left top / 2px 8px no-repeat,
+      linear-gradient(#00e676, #00e676) right top / 8px 2px no-repeat, linear-gradient(#00e676, #00e676) right top / 2px 8px no-repeat,
+      linear-gradient(#00e676, #00e676) left bottom / 8px 2px no-repeat, linear-gradient(#00e676, #00e676) left bottom / 2px 8px no-repeat,
+      linear-gradient(#00e676, #00e676) right bottom / 8px 2px no-repeat, linear-gradient(#00e676, #00e676) right bottom / 2px 8px no-repeat; }
+
 
   /* sound popover */
   #snd-pop { position: fixed; z-index: 9500; display: none; width: 176px; padding: 10px 12px 12px; background: var(--ui-bg); border: 1px solid var(--ui-line2); border-radius: 10px;
@@ -13685,7 +13704,7 @@ function losObstacles(o, R) {
   return new Float64Array(E);
 }
 // cast from (ox, oy) metres in the obstacle frame → outline as metres from the cast origin
-function viewshed(E, ox, oy, R, startIn) {
+function viewshed(E, ox, oy, R, startIn, rayR) {
   const NR = R > 900 ? 720 : R > 420 ? 540 : 360, step = 2 * Math.PI / NR, bins = Array.from({ length: NR }, () => []);
   for (let i = 0; i < E.length; i += 5) {
     const x0 = E[i] - ox, y0 = E[i + 1] - oy, x1 = E[i + 2] - ox, y1 = E[i + 3] - oy, dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy;
@@ -13698,7 +13717,7 @@ function viewshed(E, ox, oy, R, startIn) {
   const FD = 22, pts = new Float32Array(NR * 2), hits = [];
   for (let r = 0; r < NR; r++) {
     const a = (r + .5) * step, ux = Math.sin(a), uy = Math.cos(a);
-    let d = R; hits.length = 0;
+    let d = rayR ? rayR(a) : R; hits.length = 0;
     for (const i of bins[r]) {
       const x0 = E[i] - ox, y0 = E[i + 1] - oy, ex = E[i + 2] - E[i], ey = E[i + 3] - E[i + 1], den = ux * ey - uy * ex; if (den > -1e-9 && den < 1e-9) continue;
       const t = (x0 * ey - y0 * ex) / den, u = (x0 * uy - y0 * ux) / den;
@@ -13725,7 +13744,13 @@ function losCast(m, v, p, R) {
   const o = [p.lat, p.lng];
   if (!v.E || v.R !== R || segMeters(v.eo, o) > 60) { v.E = losObstacles(o, R + 70); v.eo = o; }
   const kx = MLAT * Math.cos(v.eo[0] * D2R);
-  v.pts = viewshed(v.E, (o[1] - v.eo[1]) * kx, (o[0] - v.eo[0]) * MLAT, R, terrainAt(o) === 'forest');
+  // vehicles: gunner's sight ±15° down the gun line at full range, driver ±35° ahead at 45%, all round (periscopes) 30%
+  let rayR = null;
+  if (VEHICLE_GUN[m._role]) {
+    const tur = m._turretHdg ?? m._heading ?? 0, hull = m._heading ?? 0; v.tur = tur; v.hull = hull;
+    rayR = a => { const deg = a * 57.29578, dt = Math.abs(wrap180(deg - tur)), dh = Math.abs(wrap180(deg - hull)); return dt <= 15 ? R : dh <= 35 ? R * .45 : R * .3; };
+  }
+  v.pts = viewshed(v.E, (o[1] - v.eo[1]) * kx, (o[0] - v.eo[0]) * MLAT, R, terrainAt(o) === 'forest', rayR);
   v.lat = p.lat; v.lng = p.lng; v.R = R;
 }
 function losFrame() { requestAnimationFrame(losFrame); if (!document.hidden) losStep(); }
@@ -13740,7 +13765,8 @@ function losStep() {
     const p = visLL(m), R = v.Rc;
     v.p = p; sig += p.lat.toFixed(7) + ',' + p.lng.toFixed(7) + ';';
     const drift = v.pts ? segMeters([v.lat, v.lng], [p.lat, p.lng]) : Infinity;
-    if (!v.pts || v.R !== R || drift > Math.max(1.5, R * .004)) todo.push([m, v, p, R, (view.contains(p) ? 0 : 1e6) + (v.pts ? -drift : -1e9)]);
+    const turned = VEHICLE_GUN[m._role] && v.pts && (Math.abs(wrap180((m._turretHdg ?? m._heading ?? 0) - (v.tur ?? 0))) > 2 || Math.abs(wrap180((m._heading ?? 0) - (v.hull ?? 0))) > 3);
+    if (!v.pts || v.R !== R || turned || drift > Math.max(1.5, R * .004)) todo.push([m, v, p, R, (view.contains(p) ? 0 : 1e6) + (v.pts ? -drift : -1e9)]);
   }
   if (LOS.vs.size > units.length) { const live = new Set(units); for (const m of [...LOS.vs.keys()]) if (!live.has(m)) LOS.vs.delete(m); }
   todo.sort((a, b) => a[4] - b[4]);
@@ -14127,7 +14153,7 @@ function cullMarkers() {
 }
 function zoomClasses() {
   const ppm = 256 * 2 ** map.getZoom() / (40075016.686 * Math.cos(map.getCenter().lat * D2R)), mc = map.getContainer();
-  mc.classList.toggle('gfx-far', ppm < 2); mc.classList.toggle('gfx-vfar', ppm < .8); mc.classList.toggle('gfx-icons', ppm < .9);
+  mc.classList.toggle('gfx-far', ppm < 2); mc.classList.toggle('gfx-vfar', ppm < .8); mc.classList.toggle('gfx-icons', ppm < 1.5);
 }
 map.on('moveend zoomend', () => { cullMarkers(); zoomClasses(); });
 setInterval(cullMarkers, 400); zoomClasses();
@@ -14187,7 +14213,9 @@ function sndInit() {
   if (SND.ctx) { if (SND.ctx.state === 'suspended') SND.ctx.resume(); return; }
   const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
   const c = SND.ctx = new AC();
-  const comp = c.createDynamicsCompressor(); comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 5; comp.attack.value = .003; comp.release.value = .25; comp.connect(c.destination);
+  const comp = c.createDynamicsCompressor(); comp.threshold.value = -16; comp.knee.value = 10; comp.ratio.value = 5; comp.attack.value = .003; comp.release.value = .25; const mk = c.createGain(); mk.gain.value = 1.5; comp.connect(mk);
+  const lim = c.createWaveShaper(), lc = new Float32Array(2048); for (let i = 0; i < 2048; i++) { const x = i / 2047 * 2 - 1; lc[i] = Math.tanh(x * 1.6) / Math.tanh(1.6); }
+  lim.curve = lc; mk.connect(lim); lim.connect(c.destination);                  // soft limiter: loud, never harsh digital clipping
   SND.out = c.createGain(); SND.out.gain.value = SND.muted ? 0 : SND.vol; SND.out.connect(comp);
   const n = c.sampleRate * 2, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; SND.noise = b;
 }
@@ -14225,20 +14253,24 @@ function tone(c, out, t, o) {                                 // swept oscillato
   const g = c.createGain(), a = o.a ?? .002; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(o.vol ?? 1, t + a); g.gain.exponentialRampToValueAtTime(.0001, t + o.d);
   osc.connect(g); g.connect(out); osc.start(t); osc.stop(t + o.d + .05);
 }
+// outdoor slap-back: the report comes back off treelines and buildings
+function echo(c, o, t, dl, vol, f) { nz(c, o, t + dl, { f, f2: f * .4, d: .45 + dl * 3, a: .03, vol }); nz(c, o, t + dl * 2.4, { f: f * .7, f2: f * .3, d: .8, a: .05, vol: vol * .5 }); }
 const SHOT = {
-  rifle: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(2700), q: .9, d: .04, vol: .9 }); nz(c, o, t, { f: vary(1150), d: .15, vol: .55 }); tone(c, o, t, { f: vary(150), f2: 55, d: .09, vol: .45 }); return .2; },
-  mg: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(2300), q: .9, d: .04, vol: .85 }); nz(c, o, t, { f: vary(950), d: .17, vol: .6 }); tone(c, o, t, { f: vary(125), f2: 48, d: .1, vol: .5 }); return .22; },
-  ac: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(3200), q: .8, d: .03, vol: .55 }); nz(c, o, t, { f: vary(1500), f2: 260, d: .36, vol: 1 }); tone(c, o, t, { f: vary(95), f2: 38, d: .26, vol: .9 }); return .45; },
-  tankAP: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: 2600, q: .7, d: .05, vol: .7 }); nz(c, o, t, { f: 800, f2: 110, d: 1.5, a: .002, vol: 1 }); tone(c, o, t, { f: 62, f2: 26, d: .85, vol: 1 }); nz(c, o, t + .05, { f: 260, d: 2.4, a: .25, vol: .35 }); return 2.6; },
-  rpg: (c, o, t) => { nz(c, o, t, { f: 1600, f2: 400, d: .12, vol: .8 }); nz(c, o, t + .05, { type: 'bandpass', f: 900, f2: 300, q: 1.2, d: .7, a: .05, vol: .45 }); return .8; },
+  rifle: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(2800), q: .8, d: .045, vol: 1 }); nz(c, o, t, { f: vary(1300), f2: 300, d: .22, vol: .8 }); tone(c, o, t, { f: vary(165), f2: 46, d: .14, vol: .95 }); echo(c, o, t, vary(.09, .3), .32, 900); return .6; },
+  mg: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(2400), q: .8, d: .045, vol: 1 }); nz(c, o, t, { f: vary(1100), f2: 260, d: .24, vol: .85 }); tone(c, o, t, { f: vary(135), f2: 42, d: .15, vol: 1 }); echo(c, o, t, vary(.1, .3), .3, 800); return .6; },
+  ac: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: vary(3200), q: .8, d: .035, vol: .75 }); nz(c, o, t, { f: vary(1600), f2: 190, d: .5, vol: 1 }); tone(c, o, t, { f: vary(92), f2: 30, d: .42, vol: 1 }); tone(c, o, t, { f: 48, f2: 26, d: .5, vol: .7 }); echo(c, o, t, vary(.12, .3), .45, 700); return 1; },
+  tankAP: (c, o, t) => { nz(c, o, t, { type: 'bandpass', f: 2400, q: .7, d: .06, vol: .9 }); nz(c, o, t, { f: 900, f2: 65, d: 1.9, a: .002, vol: 1 }); tone(c, o, t, { f: 56, f2: 20, d: 1.1, vol: 1 }); tone(c, o, t, { f: 33, f2: 17, d: 1.7, vol: .8 });
+    nz(c, o, t + .05, { f: 280, d: 2.6, a: .25, vol: .45 }); echo(c, o, t, .2, .6, 420); return 3.2; },
+  rpg: (c, o, t) => { nz(c, o, t, { f: 1700, f2: 400, d: .14, vol: .9 }); tone(c, o, t, { f: 120, f2: 45, d: .2, vol: .7 }); nz(c, o, t + .05, { type: 'bandpass', f: 900, f2: 300, q: 1.2, d: .7, a: .05, vol: .5 }); return .9; },
 };
 SHOT.tankHE = SHOT.tankAP;
-const SHOT_VOL = { rifle: .75, mg: .8, ac: .85, tankAP: 1, tankHE: 1, rpg: .7 };
+const SHOT_VOL = { rifle: 1, mg: 1, ac: 1.15, tankAP: 1.3, tankHE: 1.3, rpg: .9 };
 SND.shot = (kind, ll) => voice(ll, SHOT_VOL[kind] ?? .5, (c, o, t) => (SHOT[kind] ?? SHOT.rifle)(c, o, t), 'shot' + kind);
 SND.boom = (ll, s) => voice(ll, .55 + s * .5, (c, o, t) => {      // s: 0 (grenade-size) … 1 (heavy shell)
   const D = .5 + s * 2.2;
-  nz(c, o, t, { f: 2400 - s * 1300, f2: 80, d: D, a: .004, vol: 1 });
-  tone(c, o, t, { f: 72 - s * 34, f2: 22, d: .4 + s * 1.2, vol: .9 });
+  nz(c, o, t, { f: 2400 - s * 1300, f2: 70, d: D, a: .004, vol: 1 });
+  tone(c, o, t, { f: 72 - s * 34, f2: 20, d: .4 + s * 1.2, vol: 1 }); tone(c, o, t, { f: 38, f2: 16, d: .6 + s * 1.4, vol: .6 + s * .3 });
+  if (s > .3) echo(c, o, t, .22, .4 * s, 380);
   nz(c, o, t, { type: 'bandpass', f: 3000, q: .7, d: .06, vol: .6 });
   for (let i = 0; i < 3 + s * 6; i++) nz(c, o, t + .08 + Math.random() * (.3 + s * .7), { type: 'bandpass', f: vary(1800, .5), q: 2, d: .03 + Math.random() * .05, vol: .25 });
   return D + .3;
@@ -14790,7 +14822,7 @@ function driveVehicle(m, st, dt, now) {
   if (v < want - .05) { const P = D.kw * 1000 * D.eff * vehMobility(m); a = Math.max(.15, Math.min(D.aMax, P / (D.t * 1000 * Math.max(v, 1.2))) - resist); }
   else if (v > want + .05) a = -Math.min(D.brake * .6, 1 + (v - want) * 1.2);
   let nv = v + a * dt; if (a > 0 && nv > want) nv = want; if (a < 0 && nv < want) nv = want;
-  st.v = Math.max(0, nv);
+  st.v = Math.max(0, nv); st._acc = a > .1;
   // move; if the shortcut would clip a house, a fence line or water, follow the route line exactly
   const step = st.v * dt;
   if (step > 0) {
@@ -14853,6 +14885,123 @@ window.vehDriving = m => !!VEHICLE_GUN[m?._role];
     if (st?.kind === 'vehicle' && Math.abs(st.v ?? 0) > .3 && allMarkers.includes(st.unit) && !movingMarkers.has(st.unit)) COAST.set(st.unit, { v: st.v });
     return r;
   }; }
+
+// ═══ manual control of the soldiers you picked (not the whole squad): they step out as their own team first ═══
+{ const base = toggleManual;
+  toggleManual = function () {
+    const m = activePanel;
+    if (!manualCtl && m && allMarkers.includes(m) && m._role === 'infantry' && m._selPartial && m._selectedSoldierIds?.size && (m._side === userSide || _adminAuthed)) {
+      const nm = detachSoldiers(m, new Set(m._selectedSoldierIds));
+      if (nm && nm !== m) { selClear(); selUnit(nm); activePanel = nm; }
+    }
+    return base.apply(this, arguments);
+  }; }
+
+// ═══ map symbols when units are too small to see: side-view silhouette in the side's colour, "Name (n)" above,
+// morale and ammunition bars beside it (like a classic RTS strategic view) ═══
+const SYMC = { blue: ['#2560c2', '#4c86e0', '#0a1630'], red: ['#c1352b', '#dc5a4c', '#2a0b09'] };
+function symSvg(role, side, multi) {
+  const [F, Fl, O] = SYMC[side] ?? SYMC.blue, D = '#1c222c', W = '#5b6573';
+  const g = `<defs><linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${Fl}"/><stop offset="1" stop-color="${F}"/></linearGradient></defs>`;
+  const bust = (x, s = 1) => `<g transform="translate(${x} 0) scale(${s}) translate(${-x} 0)"><path d="M${x - 9} 31.5C${x - 9} 24.5 ${x - 6} 21.6 ${x - 2.6} 21L${x} 23 ${x + 2.6} 21C${x + 6} 21.6 ${x + 9} 24.5 ${x + 9} 31.5Z" fill="url(#f)"/>`
+    + `<circle cx="${x}" cy="16.6" r="4.2" fill="url(#f)"/><path d="M${x - 5.8} 15.8C${x - 5.8} 9.2 ${x + 5.8} 9.2 ${x + 5.8} 15.8Z" fill="${F}"/><path d="M${x - 6.6} 15.8H${x + 6.6}"/></g>`;
+  const wheels = (xs, y, r) => xs.map(x => `<circle cx="${x}" cy="${y}" r="${r}" fill="${D}"/><circle cx="${x}" cy="${y}" r="${r * .38}" fill="${W}" stroke="none"/>`).join('');
+  const body = {
+    tank: `<rect x="4" y="21" width="40" height="8" rx="4" fill="${D}"/>${[9, 15, 21, 27, 33, 39].map(x => `<circle cx="${x}" cy="25" r="2.2" fill="${W}" stroke="none"/>`).join('')}
+      <path d="M5 22L9.5 16H38.5L45 22Z" fill="url(#f)"/><path d="M15 16L18.5 10.5H30L34 16Z" fill="url(#f)"/><rect x="31" y="11.6" width="16" height="2.2" rx="1" fill="url(#f)"/>`,
+    ifv: `<rect x="4" y="23" width="40" height="7" rx="3.5" fill="${D}"/>${[9, 15.5, 22, 28.5, 35, 40].map(x => `<circle cx="${x}" cy="26.5" r="2" fill="${W}" stroke="none"/>`).join('')}
+      <path d="M4 23.5L7.5 13H38L45 23.5Z" fill="url(#f)"/><path d="M18 13L20 9H29L31 13Z" fill="url(#f)"/><rect x="29" y="9.9" width="13" height="1.7" rx=".8" fill="url(#f)"/>`,
+    apc: `<path d="M3 22L8 13H37L45 20L43 24H4Z" fill="url(#f)"/><path d="M21 13L22.5 10H29L30.5 13Z" fill="url(#f)"/><rect x="29" y="10.7" width="11" height="1.5" rx=".7" fill="url(#f)"/>${wheels([10, 18, 30, 38], 25.5, 3.6)}`,
+    mortar: `<rect x="8" y="27" width="15" height="3" rx="1" fill="${D}"/><path d="M14 27L31 7L34 9.5L17.5 29Z" fill="url(#f)"/><path d="M26 17L20 29M27 17.5L33 29" stroke-width="2.2"/>`,
+    artillery: `<path d="M20 24L4 29.5V27.5L18 22Z" fill="url(#f)"/><path d="M18 19L45 8L46 10.3L19 22Z" fill="url(#f)"/><path d="M13 13.5H22V24H13Z" fill="url(#f)"/>${wheels([20], 24, 5.4)}`,
+    drone: `<path d="M12 9L36 25M36 9L12 25" stroke-width="2.6"/><rect x="19.5" y="13" width="9" height="8" rx="2" fill="url(#f)"/>${[[12, 9], [36, 9], [12, 25], [36, 25]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="7" ry="2.4" fill="${Fl}" fill-opacity=".55"/>`).join('')}`,
+  };
+  const inner = role === 'infantry' ? (multi ? bust(31, .9) + bust(17) : bust(24)) : body[role === 'mavic' || role === 'fpv' ? 'drone' : role] ?? bust(24);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 33">${g}<g stroke="${O}" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round">${inner}</g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+{ const css = [];
+  for (const side of ['blue', 'red']) for (const role of ['infantry', 'tank', 'ifv', 'apc', 'mortar', 'artillery', 'mavic', 'fpv'])
+    for (const multi of role === 'infantry' ? [false, true] : [false])
+      css.push(`.u-sym.r-${role}.s-${side}${multi ? '.multi' : ''}{background-image:${symSvg(role, side, multi)}}`);
+  const st = document.createElement('style'); st.textContent = css.join('\n'); document.head.appendChild(st); }
+// "Bradley (3/9)": crew plus dismounts carried / room aboard; foot units: how many
+function symLabel(m) {
+  const el = m.getElement?.()?.querySelector('.u-nm'); if (!el) return;
+  const cap = VEHICLE_ARMOR[m._role]?.passengers ?? 0, pax = m._passengers?.reduce((t, p) => t + (p.count ?? 0), 0) ?? 0;
+  const txt = `${_unitShortName(m._role, m._side)} (${cap ? `${m._count + pax}/${m._count + cap}` : m._count})`;
+  if (el.textContent !== txt) el.textContent = txt;
+  el.parentElement?.querySelector('.u-sym')?.classList.toggle('multi', m._role === 'infantry' && m._count > 1);
+}
+{ const base = meters; meters = function (m) { base(m); symLabel(m); }; }
+
+// ═══ engines: each moving vehicle near the view gets a diesel note that follows its speed and throttle,
+// plus track clatter (tanks, BMPs, Bradleys) or tyre roar (BTRs) ═══
+const ENG = new Map();
+function vehSpeed(m) {
+  if (manualCtl?.unit === m) return Math.abs(manualCtl.v ?? 0);
+  const st = movingMarkers.get(m); if (st?.v != null) return st.v;
+  return Math.abs(COAST.get(m)?.v ?? 0);
+}
+function engStart(m) {
+  const c = SND.ctx, tracked = m._role !== 'apc';
+  const out = c.createGain(); out.gain.value = 0;
+  const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = .7;
+  const pan = c.createStereoPanner ? c.createStereoPanner() : null;
+  out.connect(lp); if (pan) { lp.connect(pan); pan.connect(SND.out); } else lp.connect(SND.out);
+  const o1 = c.createOscillator(); o1.type = 'sawtooth';
+  const o2 = c.createOscillator(); o2.type = 'square';
+  const g1 = c.createGain(); g1.gain.value = .5; const g2 = c.createGain(); g2.gain.value = .22;
+  o1.connect(g1); g1.connect(out); o2.connect(g2); g2.connect(out);
+  // combustion roughness: the note's loudness wobbles at the firing rate
+  const rough = c.createOscillator(); rough.type = 'triangle'; const rg = c.createGain(); rg.gain.value = .18; rough.connect(rg); rg.connect(g1.gain);
+  // running gear: track links clattering, or tyres on the ground
+  const nz0 = c.createBufferSource(); nz0.buffer = SND.noise; nz0.loop = true;
+  const bp = c.createBiquadFilter(); bp.type = tracked ? 'bandpass' : 'lowpass'; bp.frequency.value = tracked ? 1300 : 600; bp.Q.value = tracked ? 1.2 : .6;
+  const gr = c.createGain(); gr.gain.value = 0;
+  nz0.connect(bp); bp.connect(gr); gr.connect(out);
+  let clk = null, ck = null;
+  if (tracked) { clk = c.createOscillator(); clk.type = 'square'; ck = c.createGain(); ck.gain.value = 0; clk.connect(ck); ck.connect(gr.gain); clk.start(); }
+  o1.start(); o2.start(); rough.start(); nz0.start(0, Math.random());
+  const e = { out, lp, pan, o1, o2, rough, gr, clk, ck, tracked, nodes: [o1, o2, rough, nz0, clk].filter(Boolean) };
+  ENG.set(m, e); return e;
+}
+function engStop(m, e) {
+  const c = SND.ctx; ENG.delete(m);
+  try { e.out.gain.setTargetAtTime(0, c.currentTime, .12); } catch (x) {}
+  setTimeout(() => { for (const n of e.nodes) try { n.stop(); } catch (x) {} try { e.out.disconnect(); } catch (x) {} }, 600);
+}
+setInterval(() => {
+  const c = SND.ctx;
+  if (!c || c.state !== 'running' || SND.muted || document.hidden) { for (const [m, e] of [...ENG]) engStop(m, e); return; }
+  const cand = [];
+  for (const m of allMarkers) {
+    if (!VEHICLE_GUN[m._role] || m._removed) continue;
+    const v = vehSpeed(m), mine = manualCtl?.unit === m;
+    if (v < .15 && !mine) continue;
+    if (m._side !== userSide && !_adminAuthed && m.getElement()?.style.display === 'none') continue;
+    const w = sndWhere(m.getLatLng()); if (w.g < .03 && !mine) continue;
+    cand.push([m, v, w, mine]);
+  }
+  cand.sort((a, b) => (b[3] - a[3]) || (b[2].g - a[2].g));
+  const keep = new Set(cand.slice(0, 4).map(x => x[0]));
+  for (const [m, e] of [...ENG]) if (!keep.has(m)) engStop(m, e);
+  const now = c.currentTime;
+  for (const [m, v, w, mine] of cand.slice(0, 4)) {
+    const e = ENG.get(m) ?? engStart(m), top = SPEEDS[m._role]?.walk[0] ?? 15;
+    const load = mine ? (manualCtl.drive === 'accelerating' ? 1 : manualCtl.drive === 'slowing' || manualCtl.drive === 'braking' ? .2 : .5) : (movingMarkers.get(m)?._acc ? 1 : .55);
+    const rpm = .28 + .62 * Math.min(1, v / top) + .1 * load;                       // idle → governed speed
+    const f = (m._role === 'tank' ? 26 : 32) + rpm * (m._role === 'tank' ? 52 : 62);
+    e.o1.frequency.setTargetAtTime(f, now, .25); e.o2.frequency.setTargetAtTime(f / 2, now, .25); e.rough.frequency.setTargetAtTime(f * 1.5, now, .25);
+    e.lp.frequency.setTargetAtTime(500 + rpm * 900 + load * 400, now, .2);
+    const vol = (mine ? .55 : .42) * w.g * (.45 + .4 * rpm + .25 * load);
+    e.out.gain.setTargetAtTime(Math.min(.8, vol), now, .2);
+    if (e.pan) e.pan.pan.setTargetAtTime(w.pan, now, .2);
+    const run = Math.min(1, v / 8);
+    e.gr.gain.setTargetAtTime(e.tracked ? .0001 : run * .5, now, .2);
+    if (e.clk) { e.clk.frequency.setTargetAtTime(Math.max(2, v * 5.5), now, .2); e.ck.gain.setTargetAtTime(run * .45, now, .2); }
+  }
+}, 150);
 })();
 
 </script>
