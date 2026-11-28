@@ -7613,7 +7613,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-MOR10';
+const VERSION = '2026-11-28-MOR11';
   const GLOBAL_RESET_TS = 1795874315875; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -11112,7 +11112,7 @@ window.addEventListener('blur', () => { if (manualCtl) { manualCtl.keys.clear();
   }, true);
   window.addEventListener('mousemove', e => {
     if (!camDrag || !manualCtl) { camDrag = null; return; }
-    smoothPanBy(camDrag.x - e.clientX, camDrag.y - e.clientY);
+    (typeof smoothPanBy === 'function' ? smoothPanBy(camDrag.x - e.clientX, camDrag.y - e.clientY) : map.panBy([camDrag.x - e.clientX, camDrag.y - e.clientY], { animate: false }));
     camDrag = { x: e.clientX, y: e.clientY };
   }, true);
   window.addEventListener('mouseup', e => { if (e.button === 2) camDrag = null; }, true);
@@ -11153,7 +11153,7 @@ function _mcTick(t) {
   } else st.aimLine.setStyle({ opacity: 0 });
   // free camera: arrow keys pan (right/middle-drag and the wheel are handled by mouse listeners)
   const camX = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), camY = (K.has('arrowdown') ? 1 : 0) - (K.has('arrowup') ? 1 : 0);
-  if (camX || camY) { const k = Math.min(0.1, (t - (st.lastCam ?? t)) / 1000) || 0.016; smoothPanBy(camX * 700 * k, camY * 700 * k); }
+  if (camX || camY) { const k = Math.min(0.1, (t - (st.lastCam ?? t)) / 1000) || 0.016; (typeof smoothPanBy === 'function' ? smoothPanBy(camX * 700 * k, camY * 700 * k) : map.panBy([camX * 700 * k, camY * 700 * k], { animate: false })); }
   st.lastCam = t;
   // keep other clients up to date (throttled)
   if (performance.now() - st.lastSync > 700 && st.moved) { st.lastSync = performance.now(); st.moved = false; fbSyncUnit(m); saveState(); }
@@ -11847,7 +11847,7 @@ setInterval(() => { if (selectedMarkers.size) { _drawSquadLinks(); if (_pendingW
     e.preventDefault();                                  // no text selection / image drag while boxing
   }, true);
   window.addEventListener('mousemove', e => {
-    if (pan) { smoothPanBy(pan.x - e.clientX, pan.y - e.clientY); pan = { x: e.clientX, y: e.clientY }; return; }
+    if (pan) { (typeof smoothPanBy === 'function' ? smoothPanBy(pan.x - e.clientX, pan.y - e.clientY) : map.panBy([pan.x - e.clientX, pan.y - e.clientY], { animate: false })); pan = { x: e.clientX, y: e.clientY }; return; }
     if (_vBurstInterval && combatMode === 'burst-fire' && mc.contains(e.target)) window._burstFirePos = map.mouseEventToLatLng(e);
     if (!down || manualCtl) return;
     if (!boxOn && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) return;
@@ -14526,7 +14526,7 @@ function grenadeBlast(thrower, to) {
     const fl = u._fortLevel ?? 0, cover = (fl > 0 ? Math.max(.2, 1 - fl * .16) : 1) * (terrainAt(markerPos(u)) === 'urban' ? .5 : 1) * (u._prone ? .6 : 1);
     const pts = figPoints(u, true), al = aliveSoldiers(u);
     let cas = 0;
-    pts.forEach((p, i) => { if (u._soldiers?.length && !al[i]) return; const d = segMeters(p, to), pk = d < 2.5 ? .6 : d < 7 ? .25 : d < 14 ? .06 : 0;   // RGD-5 / F-1: lethal within ~2–3 m, wounding out to ~15 m if (Math.random() < pk * cover) cas++; });
+    pts.forEach((p, i) => { if (u._soldiers?.length && !al[i]) return; const d = segMeters(p, to), pk = d < 2.5 ? .6 : d < 7 ? .25 : d < 14 ? .06 : 0; if (Math.random() < pk * cover) cas++; });   // RGD-5 / F-1: lethal within ~2–3 m, wounding out to ~15 m
     if (d0 < 25) u._suppressedUntil = Math.max(u._suppressedUntil || 0, Date.now() + 8000 / TIME_SCALE);
     if (cas) {
       const killed = damageUnit(u, Math.min(cas, u._count));
