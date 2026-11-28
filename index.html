@@ -1062,6 +1062,14 @@ function _assignKits(sols) {
 }
 function _unitKits(m) { _assignKits(m._soldiers); return aliveSoldiers(m).slice(0, 8).map(s => s.kit ?? 'rifle'); }
 function aliveSoldiers(m) { return (m._soldiers || []).filter(s => s.alive); }
+// rounds carried: AK-74 magazines of 30, belts of 100 for the machine gunner (PKM)
+function solRounds(s) { return Math.max(0, Math.round((s.ammo ?? 0) * (s.kit === 'mg' ? 100 : 30))); }
+function ammoRounds(m) {
+  if (m._role !== 'infantry' || !m._soldiers?.length) return null;
+  let cur = 0, max = 0;
+  for (const s of aliveSoldiers(m)) { s._cap = Math.max(s._cap ?? 0, s.ammo ?? 0, (SOLDIER_ROLES[s.role] ?? SOLDIER_ROLES.rifleman).ammo); cur += solRounds(s); max += Math.round(s._cap * (s.kit === 'mg' ? 100 : 30)); }
+  return { cur, max: Math.max(max, cur) };
+}
 // Fort-level visibility penalty for infantry dug into positions.
 // Soldiers in deep positions (trench / bunker) see only what's directly over the parapet.
 // A scanning friendly Mavic within 400m restores full range.
@@ -3043,7 +3051,7 @@ function _buildStats(m, now) {
     const _da = Math.min(m._ammo ?? 0, m._maxAmmo);
     const p = _da / m._maxAmmo;
     const col = p>0.5?'#66bb6a':p>0.25?'#ffa726':'#ef5350';
-    h += `<div class="pstat"><div class="pstat-l">Ammo</div><div class="pstat-v" style="color:${col}">${_da}/${m._maxAmmo}</div></div>`;
+    h += `<div class="pstat"><div class="pstat-l">Ammo</div><div class="pstat-v" style="color:${col}">${ammoRounds(m) ? ammoRounds(m).cur + ' rds' : _da + '/' + m._maxAmmo}</div></div>`;
   }
   if (m._role === 'fpv') h += `<div class="pstat"><div class="pstat-l">Drones</div><div class="pstat-v">${m._drones}</div></div>`;
   if (m._role === 'mavic') {
@@ -3090,7 +3098,7 @@ function _buildActTab(m, now, moving) {
       for (const s of alive) {
         const sr = SOLDIER_ROLES[s.role] ?? SOLDIER_ROLES['rifleman'];
         const sel = m._selectedSoldierIds.has(s.id);
-        h += `<div class="sol-row${sel?' sel':''}" onclick="_pa('sel-${s.id}')"><span>${sr.icon} ${sr.label}</span><span>${s.ammo} rnd</span></div>`;
+        h += `<div class="sol-row${sel?' sel':''}" onclick="_pa('sel-${s.id}')"><span>${sr.icon} ${sr.label}</span><span>${solRounds(s)} rds</span></div>`;
       }
       h += `</div>`;
       const _sq = squadMembers(m);
@@ -7301,7 +7309,7 @@ function fbPushMySide() {
         ammo: m._ammo != null ? m._ammo : null,
         hp: m._hp != null ? m._hp : null,
         mangalHp: m._mangalHp != null ? m._mangalHp : null,
-        hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone, mor: m._mor != null ? Math.round(m._mor) : null, brk: !!m._broken,
+        hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone, mor: m._mor != null ? Math.round(m._mor) : null, brk: !!m._broken, sur: m._surrendered ? 1 : 0,
         parts: partsToStr(m), fire: !!m._fire, sq: m._squadOf ?? null,
       };
     }
@@ -7338,7 +7346,7 @@ function fbSyncAnyUnit(m) {
     ammo: m._ammo != null ? m._ammo : null,
     hp: m._hp != null ? m._hp : null,
     mangalHp: m._mangalHp != null ? m._mangalHp : null,
-    hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone, mor: m._mor != null ? Math.round(m._mor) : null, brk: !!m._broken,
+    hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone, mor: m._mor != null ? Math.round(m._mor) : null, brk: !!m._broken, sur: m._surrendered ? 1 : 0,
     parts: partsToStr(m), fire: !!m._fire, sq: m._squadOf ?? null,
   }).catch(function() {});
 }
@@ -7409,7 +7417,7 @@ function fbApplyUnit(d, byUid) {
     // hull/turret orientation and cover posture (manual control on the other client)
     if (d.hdg != null) { existing._heading = d.hdg; existing._turretHdg = d.tur ?? d.hdg; applyUnitOrientation(existing); }
     existing._prone = !!d.prone;
-    if (d.mor != null && existing._side !== userSide) { existing._mor = d.mor; existing._broken = !!d.brk; }
+    if (d.mor != null && existing._side !== userSide) { existing._mor = d.mor; existing._broken = !!d.brk; existing._surrendered = d.sur ? (existing._surrendered || Date.now()) : 0; }
     existing._squadOf = d.sq ?? null;
     if (d.parts) partsFromStr(existing, d.parts);
     if (VEHICLE_GUN[existing._role]) {
@@ -7433,7 +7441,7 @@ function fbApplyUnit(d, byUid) {
     if (d.mangalHp != null) { m2._mangalHp = d.mangalHp; m2.setIcon(soldierIcon(m2._side, m2._count, m2._role, m2._mangalHp)); }
     if (d.parts) partsFromStr(m2, d.parts);
     if (d.sq) m2._squadOf = d.sq;
-    if (d.mor != null) { m2._mor = d.mor; m2._broken = !!d.brk; }
+    if (d.mor != null) { m2._mor = d.mor; m2._broken = !!d.brk; m2._surrendered = d.sur ? Date.now() : 0; }
     if (d.hdg != null) { m2._heading = d.hdg; m2._turretHdg = d.tur ?? d.hdg; applyUnitOrientation(m2); }
     if (d.route && d.route.length >= 2) {
       var _rLine2Op = (m2._side !== userSide && !_adminAuthed) ? 0 : 0.95;
@@ -7613,7 +7621,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-SYM12';
+const VERSION = '2026-11-28-POW13';
   const GLOBAL_RESET_TS = 1795874315875; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -10324,7 +10332,7 @@ function rvQueue(fn) {
 
 const RealisticLayer = L.GridLayer.extend({
   createTile(coords, done) {
-    const dpr = Math.min(matchMedia('(pointer: coarse)').matches ? 1.5 : 2, window.devicePixelRatio || 1);
+    const dpr = window._hiDpi === false ? 1 : Math.min(matchMedia('(pointer: coarse)').matches ? 1.5 : 2, window.devicePixelRatio || 1);
     const c = rvCanvas(256 * dpr, 256 * dpr);
     c.style.width = c.style.height = '256px';
     c._rvCoords = coords;
@@ -11153,7 +11161,7 @@ function _mcTick(t) {
   } else st.aimLine.setStyle({ opacity: 0 });
   // free camera: arrow keys pan (right/middle-drag and the wheel are handled by mouse listeners)
   const camX = (K.has('arrowright') ? 1 : 0) - (K.has('arrowleft') ? 1 : 0), camY = (K.has('arrowdown') ? 1 : 0) - (K.has('arrowup') ? 1 : 0);
-  if (camX || camY) { const k = Math.min(0.1, (t - (st.lastCam ?? t)) / 1000) || 0.016; (typeof smoothPanBy === 'function' ? smoothPanBy(camX * 700 * k, camY * 700 * k) : map.panBy([camX * 700 * k, camY * 700 * k], { animate: false })); }
+  if (camX || camY) { const k = Math.min(0.1, (t - (st.lastCam ?? t)) / 1000) || 0.016; (typeof smoothPanBy === 'function' ? smoothPanBy(camX * 700 * (window._panMul ?? 1) * k, camY * 700 * (window._panMul ?? 1) * k) : map.panBy([camX * 700 * (window._panMul ?? 1) * k, camY * 700 * (window._panMul ?? 1) * k], { animate: false })); }
   st.lastCam = t;
   // keep other clients up to date (throttled)
   if (performance.now() - st.lastSync > 700 && st.moved) { st.lastSync = performance.now(); st.moved = false; fbSyncUnit(m); saveState(); }
@@ -11434,7 +11442,7 @@ function _mcRenderHud(full) {
               ['Signal', `<span class="${dist > sig * .85 ? 'mc-warn' : ''}">${Math.round(100 - dist / sig * 100)}%</span> · ${fmtDist(dist)}`], ['Drones left', String(m._drones)]);
   } else {
     const cv = _mcCover(m);
-    rows.push(['Posture', m._prone ? 'Prone' : 'Standing'], ['Cover', `<span class="${cv.good ? '' : 'mc-warn'}">${cv.label}</span>`], ['Ammo', String(m._ammo)]);
+    rows.push(['Posture', m._prone ? 'Prone' : 'Standing'], ['Cover', `<span class="${cv.good ? '' : 'mc-warn'}">${cv.label}</span>`], ['Ammo', ammoRounds(m) ? `${ammoRounds(m).cur.toLocaleString('en-US')} rds · full auto` : String(Math.round(m._ammo))]);
     if (st.kind === 'gun') rows.push(['Mission', m._artPending ? `<span class="mc-warn">${now < m._artPending.prepEndsAt ? 'preparing' : 'in flight'}</span>` : 'ready']);
     if ((m._suppressedUntil ?? 0) > now) rows.push(['Status', '<span class="mc-bad">SUPPRESSED</span>']);
   }
@@ -13341,6 +13349,51 @@ setInterval(tick, 200);
     color: #fff; white-space: nowrap; text-shadow: 0 0 2px #000, 0 0 3px #000, 0 1px 3px #000; pointer-events: none; }
   .gfx-icons .u-msel .u-tag, .gfx-icons .u-psel .u-tag { outline: 2px solid #00e676; outline-offset: 1px; }
   /* map symbols (units too small to see): silhouette, "Name (n)" above, morale + ammo bars on the left */
+  /* surrendered units: greyed out, white flag; prisoners being marched off */
+  .u-sur .soldier-marker { filter: grayscale(.9) brightness(1.12) !important; }
+  .u-flag { position: absolute; left: 7px; top: -40px; width: 16px; height: 22px; pointer-events: none; z-index: 3;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 22'%3E%3Cpath d='M1.6 1v21' stroke='%23d8d2c2' stroke-width='1.6'/%3E%3Cpath d='M2.4 1.6C6 .4 8.6 3.6 15 2v8c-6.4 1.6-9-1.6-12.6-.4z' fill='%23fbfbf6' stroke='%23555' stroke-width='.7'/%3E%3C/svg%3E") center / contain no-repeat;
+    filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.8)); animation: uflag 1.6s ease-in-out infinite; transform-origin: 2px 22px; }
+  @keyframes uflag { 50% { transform: rotate(-4deg); } }
+  .gfx-icons .u-flag { top: -44px; left: 10px; }
+  .pow-mk { transition: opacity 1.2s; } .pow-mk.gone { opacity: 0; }
+  .pow-f { position: absolute; transform: translate(-50%, -100%); display: flex; gap: 3px; pointer-events: none; }
+  .pow-f i { width: 7px; height: 13px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 13'%3E%3Ccircle cx='3.5' cy='2.6' r='1.6' fill='%23c9c4b6'/%3E%3Cpath d='M1.8 5h3.4v4.4H1.8zM1.9 5.2L.5 1.6M5.1 5.2l1.4-3.6M2.2 9.4v3.4M4.8 9.4v3.4' stroke='%23c9c4b6' stroke-width='1.2' fill='%23c9c4b6' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+    filter: drop-shadow(0 0 1px #000); }
+  .pow-l { position: absolute; transform: translate(-50%, -100%) translateY(-16px); white-space: nowrap; font: 700 11px/1 var(--ui-font); color: #e8e3d4;
+    text-shadow: 1px 0 1px #000, -1px 0 1px #000, 0 1px 1px #000, 0 -1px 1px #000; pointer-events: none; }
+  #cas-box .cas-pow { color: #cfd8dc !important; }
+  /* display options */
+  body.no-labels .u-nm { display: none !important; }
+  body.no-bars .u-bars, body.no-bars .u-sbars { display: none !important; }
+  /* settings */
+  #cfg-panel { position: fixed; z-index: 9600; top: 64px; right: 64px; width: 360px; max-height: calc(100vh - 96px); display: none; flex-direction: column;
+    background: var(--ui-bg); border: 1px solid var(--ui-line2); border-radius: 12px; box-shadow: 0 14px 44px rgba(0,0,0,.55); color: var(--ui-text, #e6e8eb); font: 500 12.5px/1.35 var(--ui-font); }
+  #cfg-panel.show { display: flex; }
+  #cfg-panel .cf-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 10px; border-bottom: 1px solid var(--ui-line2); }
+  #cfg-panel .cf-head b { font: 700 11px/1 var(--ui-font); letter-spacing: .22em; text-transform: uppercase; }
+  #cfg-panel .cf-x { background: none; border: 0; color: var(--ui-dim); font-size: 20px; line-height: 1; cursor: pointer; padding: 0 2px; }
+  #cfg-panel .cf-x:hover { color: #fff; }
+  #cfg-panel .cf-body { overflow-y: auto; padding: 4px 14px 12px; }
+  #cfg-panel section { padding: 8px 0 6px; border-bottom: 1px solid rgba(255,255,255,.06); }
+  #cfg-panel h4 { margin: 4px 0 8px; font: 700 10px/1 var(--ui-font); letter-spacing: .2em; text-transform: uppercase; color: var(--ui-acc, #e5b440); }
+  #cfg-panel .cf-row { display: flex; align-items: center; gap: 10px; margin: 0 0 9px; cursor: pointer; }
+  #cfg-panel .cf-ck input { margin: 1px 0 0; flex: none; accent-color: var(--ui-acc, #e5b440); width: 15px; height: 15px; }
+  #cfg-panel .cf-ck span { display: flex; flex-direction: column; }
+  #cfg-panel small { color: var(--ui-dim); font-size: 11px; }
+  #cfg-panel .cf-sl { display: grid; grid-template-columns: 1fr 104px 42px; }
+  #cfg-panel .cf-sl input { width: 100%; accent-color: var(--ui-acc, #e5b440); }
+  #cfg-panel .cf-sl em { font-style: normal; text-align: right; color: var(--ui-dim); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+  #cfg-panel .cf-sel { justify-content: space-between; }
+  #cfg-panel select { background: rgba(255,255,255,.06); color: inherit; border: 1px solid var(--ui-line2); border-radius: 6px; padding: 3px 6px; font: inherit; }
+  #cfg-panel select option { background: #1b2027; }
+  #cfg-panel .cf-keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: baseline; }
+  #cfg-panel kbd { font: 700 10.5px/1 var(--ui-font); padding: 4px 6px; border-radius: 5px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); white-space: nowrap; justify-self: start; }
+  #cfg-panel .cf-keys span { color: var(--ui-dim); }
+  #cfg-panel .cf-foot { padding-top: 12px; text-align: right; }
+  #cfg-panel .cf-reset { background: none; border: 1px solid var(--ui-line2); color: var(--ui-dim); border-radius: 7px; padding: 6px 10px; cursor: pointer; font: 600 11.5px/1 var(--ui-font); }
+  #cfg-panel .cf-reset:hover { color: #fff; border-color: rgba(255,255,255,.3); }
+  @media (max-width: 640px) { #cfg-panel { left: 8px; right: 8px; top: 56px; width: auto; max-height: calc(100vh - 72px); } }
   .u-sym, .u-sbars { display: none; }
   .gfx-icons .u-tag { display: none !important; }
   .gfx-icons .u-sym { display: block; position: absolute; left: 50%; top: 50%; width: 48px; height: 33px; transform: translate(-50%, -50%);
@@ -13597,13 +13650,19 @@ function fgDitch(g, P, k, z, ox, oy) {
 }
 // walk a polyline at a fixed spacing (arc length from its start, so tiles agree) → cb(x, y, ux, uy, sMetres)
 function fgWalk(l, P, step, phase, cb, bounds) {
-  const C = l.cum;
+  const C = l.cum, x0 = bounds[0], y0 = bounds[1], x1 = bounds[2], y1 = bounds[3];
   for (let i = 0; i < P.length - 1; i++) {
     const a = P[i], b = P[i + 1];
-    if (Math.max(a[0], b[0]) < bounds[0] || Math.min(a[0], b[0]) > bounds[2] || Math.max(a[1], b[1]) < bounds[1] || Math.min(a[1], b[1]) > bounds[3]) continue;
+    if (Math.max(a[0], b[0]) < x0 || Math.min(a[0], b[0]) > x1 || Math.max(a[1], b[1]) < y0 || Math.min(a[1], b[1]) > y1) continue;
     const L0 = C[i], L1 = C[i + 1], seg = L1 - L0; if (seg <= 0) continue;
-    const dx = b[0] - a[0], dy = b[1] - a[1], pl = Math.hypot(dx, dy) || 1, ux = dx / pl, uy = dy / pl;
-    for (let s = Math.ceil((L0 - phase) / step) * step + phase; s < L1; s += step) { const t = (s - L0) / seg; cb(a[0] + dx * t, a[1] + dy * t, ux, uy, s); }
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    // clip the segment to the tile (Liang-Barsky) and walk just that stretch, on the same arc-length grid
+    let t0 = 0, t1 = 1, out = false;
+    const clip = (pp, q) => { if (pp === 0) { if (q < 0) out = true; return; } const r = q / pp; if (pp < 0) { if (r > t0) t0 = r; } else if (r < t1) t1 = r; };
+    clip(-dx, a[0] - x0); clip(dx, x1 - a[0]); clip(-dy, a[1] - y0); clip(dy, y1 - a[1]);
+    if (out || t0 > t1) continue;
+    const pl = Math.hypot(dx, dy) || 1, ux = dx / pl, uy = dy / pl, s0 = L0 + seg * t0, s1 = Math.min(L1, L0 + seg * t1);
+    for (let s = Math.ceil((s0 - phase) / step) * step + phase; s <= s1; s += step) { const t = (s - L0) / seg; cb(a[0] + dx * t, a[1] + dy * t, ux, uy, s); }
   }
 }
 function fgTeeth(g, l, P, k, z) {
@@ -13656,32 +13715,48 @@ function fgWire(g, l, P, k, z) {
     g.lineWidth = wire; g.strokeStyle = top ? 'rgba(206,208,204,.95)' : 'rgba(170,173,168,.9)'; g.stroke();
   }
 }
+// pieces of a projected polyline that pass within the box [lo, hi]² (whole segments, so offsets and joins stay true)
+function fgRuns(P, lo, hi) {
+  const runs = []; let cur = null;
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i], b = P[i + 1];
+    const near = !(Math.max(a[0], b[0]) < lo || Math.min(a[0], b[0]) > hi || Math.max(a[1], b[1]) < lo || Math.min(a[1], b[1]) > hi);
+    if (near) { if (!cur) { cur = [a]; runs.push(cur); } cur.push(b); } else cur = null;
+  }
+  return runs;
+}
 function fgDrawTile(c, co) {
   fgPrep();
   const z = co.z, W = 256 * 2 ** z, ox = co.x * 256, oy = co.y * 256, M = 48;
   const n = rvLat(oy - M, W), s = rvLat(oy + 256 + M, W), w = rvLng(ox - M, W), e = rvLng(ox + 256 + M, W);
   const lines = FG.lines.filter(l => FG.on[l.type] && l.bb[0] <= n && l.bb[2] >= s && l.bb[1] <= e && l.bb[3] >= w);
   if (!lines.length) return;
-  const dpr = Math.min(matchMedia('(pointer: coarse)').matches ? 1 : 2, devicePixelRatio || 1); c.width = c.height = 256 * dpr;
+  const dpr = window._hiDpi === false ? 1 : Math.min(matchMedia('(pointer: coarse)').matches ? 1 : 2, devicePixelRatio || 1); c.width = c.height = 256 * dpr;
   const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const k = W / (40075016.686 * Math.cos((n + s) / 2 * D2R));    // px per metre
   const proj = l => l.pts.map(p => [rvX(p[1], W) - ox, rvY(p[0], W) - oy]);
-  for (const l of lines) if (l.type === 'ditches') fgDitch(g, proj(l), k, z, ox, oy);
+  for (const l of lines) if (l.type === 'ditches') for (const run of fgRuns(proj(l), -(20 + 9 * k), 276 + 9 * k)) fgDitch(g, run, k, z, ox, oy);
   for (const l of lines) if (l.type === 'teeth') fgTeeth(g, l, proj(l), k, z);
   for (const l of lines) if (l.type === 'wire') fgWire(g, l, proj(l), k, z);
 }
 const FortLayer = L.GridLayer.extend({
-  createTile(coords) {
+  createTile(coords, done) {
     const c = document.createElement('canvas'); c.width = c.height = 1; c.style.width = c.style.height = '256px';
-    try { fgDrawTile(c, coords); } catch (err) { console.warn('fort tile', err); }
+    rvQueue(() => { try { fgDrawTile(c, coords); } catch (err) { console.warn('fort tile', err); } done(null, c); });
     return c;
   },
 });
 FG.layer = new FortLayer({ pane: 'gfxFort', minZoom: 15, maxZoom: 22, updateWhenZooming: false, keepBuffer: 2 }).addTo(map);
-function fgLines() { const z = map.getZoom(); for (const p of ['fortDitchPane', 'fortTeethPane', 'fortWirePane']) map.getPane(p).style.opacity = z >= 17 ? '0' : z >= 16 ? '.45' : ''; }
+function fgLines() {
+  const z = map.getZoom(), det = FG.detail !== false;
+  for (const k in FG.on) { const L_ = FORT_LAYERS[k], want = FG.on[k] && !(det && z >= 17); if (want && !map.hasLayer(L_)) L_.addTo(map); else if (!want && map.hasLayer(L_)) map.removeLayer(L_); }
+  for (const p of ['fortDitchPane', 'fortTeethPane', 'fortWirePane']) map.getPane(p).style.opacity = det && z >= 16 ? '.45' : '';
+}
+function fgMaster() { const st = Object.values(FG.on), all = st.every(Boolean), any = st.some(Boolean), el = document.getElementById('chkFortAll'); if (el) { el.checked = all; el.indeterminate = any && !all; } }
 map.on('zoomend', fgLines); fgLines();
-{ const base = setFortVisible; setFortVisible = function (key, vis) { base.apply(this, arguments); if (key in FG.on) { FG.on[key] = !!vis; FG.layer.redraw(); } }; }
-{ const base = setAllFortVisible; setAllFortVisible = function (vis) { base.apply(this, arguments); for (const k in FG.on) FG.on[k] = !!vis; FG.layer.redraw(); }; }
+FG.draw = fgDrawTile;
+{ const base = setFortVisible; setFortVisible = function (key, vis) { base.apply(this, arguments); if (key in FG.on) { FG.on[key] = !!vis; fgLines(); fgMaster(); FG.layer.redraw(); } }; }
+{ const base = setAllFortVisible; setAllFortVisible = function (vis) { base.apply(this, arguments); for (const k in FG.on) FG.on[k] = !!vis; fgLines(); fgMaster(); FG.layer.redraw(); }; }
 GFX.forts = FG;
 
 // ═══ line of sight: a light wash over the ground each own unit can see ═══
@@ -13976,7 +14051,9 @@ function unitCard(m, now, moving) {
     const p = vehParts(m), cond = 1 - PART_KEYS.reduce((t, k) => t + (p[k] ?? 0), 0) / (PART_KEYS.length * 3);
     bars.push(bar('CONDITION', cond, `${Math.round(cond * 100)}%`, cond > .66 ? 'ok' : cond > .33 ? 'warn' : 'bad'));
   } else if (total > 1) bars.push(bar('STRENGTH', m._count / total, `${m._count} / ${total}`, 'str'));
-  if (m._maxAmmo > 0) { const a = Math.min(m._ammo ?? 0, m._maxAmmo); bars.push(bar('AMMO', a / m._maxAmmo, `${a} / ${m._maxAmmo}`, 'ammo')); }
+  if (m._maxAmmo > 0) { const R = ammoRounds(m);
+    if (R) bars.push(bar('AMMO', R.cur / Math.max(1, R.max), `${R.cur.toLocaleString('en-US')} rds`, 'ammo'));
+    else { const a = Math.round(Math.min(m._ammo ?? 0, m._maxAmmo)); bars.push(bar('AMMO', a / m._maxAmmo, `${a} / ${m._maxAmmo}`, 'ammo')); } }
   if (isFoot(m) && ((m._stamina ?? 1) < .995 || m._pace === 'sprint')) bars.push(bar('STAMINA', m._stamina ?? 1, `${m._pace === 'sprint' ? 'SPRINTING · ' : ''}${Math.round((m._stamina ?? 1) * 100)}%`, 'batt'));
   if (m._role === 'mavic') bars.push(bar('BATTERY', (m._mavicBattery ?? 0) / 100, `${Math.round(m._mavicBattery ?? 0)}%`, 'batt', 'panel-batt'));
   if (m._role === 'fpv') bars.push(bar('DRONES', Math.min(1, (m._drones ?? 0) / Math.max(1, m._maxDrones ?? 6)), `${m._drones ?? 0}`, 'batt'));
@@ -14153,7 +14230,7 @@ function cullMarkers() {
 }
 function zoomClasses() {
   const ppm = 256 * 2 ** map.getZoom() / (40075016.686 * Math.cos(map.getCenter().lat * D2R)), mc = map.getContainer();
-  mc.classList.toggle('gfx-far', ppm < 2); mc.classList.toggle('gfx-vfar', ppm < .8); mc.classList.toggle('gfx-icons', ppm < 1.5);
+  mc.classList.toggle('gfx-far', ppm < 2); mc.classList.toggle('gfx-vfar', ppm < .8); mc.classList.toggle('gfx-icons', ppm < 1.5 && window._symsOn !== false);
 }
 map.on('moveend zoomend', () => { cullMarkers(); zoomClasses(); });
 setInterval(cullMarkers, 400); zoomClasses();
@@ -14217,6 +14294,7 @@ function sndInit() {
   const lim = c.createWaveShaper(), lc = new Float32Array(2048); for (let i = 0; i < 2048; i++) { const x = i / 2047 * 2 - 1; lc[i] = Math.tanh(x * 1.6) / Math.tanh(1.6); }
   lim.curve = lc; mk.connect(lim); lim.connect(c.destination);                  // soft limiter: loud, never harsh digital clipping
   SND.out = c.createGain(); SND.out.gain.value = SND.muted ? 0 : SND.vol; SND.out.connect(comp);
+  SND.sfx = c.createGain(); SND.sfx.gain.value = SND.sfxVol ?? 1; SND.sfx.connect(SND.out); SND.eng = c.createGain(); SND.eng.gain.value = SND.engVol ?? 1; SND.eng.connect(SND.out);
   const n = c.sampleRate * 2, b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; SND.noise = b;
 }
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, sndInit, { passive: true, capture: true });
@@ -14228,14 +14306,14 @@ function sndWhere(ll) {
   return { g, pan: Math.max(-1, Math.min(1, (p.x - W / 2) / (W / 2))) * .7, d };
 }
 function voice(ll, vol, build, key) {
-  const c = SND.ctx; if (!c || SND.muted || c.state !== 'running' || document.hidden) return;
+  const c = SND.ctx; if (!c || SND.muted || c.state !== 'running' || (document.hidden && SND.bgMute !== false)) return;
   const w = sndWhere(ll), g0 = vol * w.g; if (g0 < .012 || SND.voices > 26) return;
   if (key) { const t = performance.now(), k = key + Math.round(w.pan * 4); if (t - (SND.last[k] ?? 0) < 28) return; SND.last[k] = t; }
   const out = c.createGain(); out.gain.value = g0;
   const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.max(700, 17000 * Math.exp(-w.d / 1400)); lp.Q.value = .5;
   out.connect(lp);
   let tail = lp; if (c.createStereoPanner) { const pn = c.createStereoPanner(); pn.pan.value = w.pan; lp.connect(pn); tail = pn; }
-  tail.connect(SND.out);
+  tail.connect(SND.sfx ?? SND.out);
   const t0 = c.currentTime + .01 + Math.min(.6, w.d / 343);
   SND.voices++;
   const dur = build(c, out, t0);
@@ -14399,7 +14477,7 @@ function fireRound(o) {
       else if (GFX.FX && map.getZoom() >= 15) { GFX.FX.emit({ t: 'flash', lat: o.from[0], lng: o.from[1], vx: 0, vy: 0, r0: o.kind === 'mg' ? .16 : .12, r1: o.kind === 'rpg' ? 1 : .38, a0: .95, life: .05, add: true, minPx: 3 });
         if (o.kind === 'rpg') for (let i = 0; i < 6; i++) GFX.FX.emit({ t: 'smoke', lat: o.from[0], lng: o.from[1], vx: (Math.random() - .5) * 6, vy: (Math.random() - .5) * 6, drag: 2, r0: .3, r1: 1.8, a0: .5, life: 1.6, wind: 1, rot: true, minPx: 3 }); }
       const col = o.tracer ? (o.kind === 'ac' || o.kind.startsWith('tank') ? TRC.cannon : TRC[o.side] ?? TRC.blue) : null;
-      TR.list.push({ a: o.from, b: o.to, t0: performance.now(), T, v: W.v, w: W.w, col, rpg: o.kind === 'rpg' });
+      if (TR.on !== false || o.mainGun || o.kind === 'rpg') TR.list.push({ a: o.from, b: o.to, t0: performance.now(), T, v: W.v, w: W.w, col, rpg: o.kind === 'rpg' });
       if (!TR.raf) TR.raf = requestAnimationFrame(trFrame);
     }
     if (o.sound !== false) SND.shot(o.kind, o.from);
@@ -14935,73 +15013,474 @@ function symLabel(m) {
 }
 { const base = meters; meters = function (m) { base(m); symLabel(m); }; }
 
-// ═══ engines: each moving vehicle near the view gets a diesel note that follows its speed and throttle,
-// plus track clatter (tanks, BMPs, Bradleys) or tyre roar (BTRs) ═══
-const ENG = new Map();
+// ═══ engines: every running vehicle near the view has its own diesel, idling when it stands. The sound is built
+// from the engine itself — a loop of combustion pulses per cylinder, a little uneven from cylinder to cylinder and
+// from stroke to stroke (as real engines are), played faster as the shaft speeds up — through fixed exhaust and hull
+// resonances, plus diesel knock, the turbo / supercharger whistle, track links on the sprockets or tyre roar, and
+// ground rumble. A gearbox makes the revs climb, drop at each shift and climb again. ═══
+const ENG = new Map(), ENGBUF = {};
+//          pulses/cycle  idle / max firing Hz   knock  whistle Hz   tracked   two-stroke
+const ENGP = {
+  v12: { cyl: 12, idle: 80, max: 200, knock: .32, whine: 0, tr: true },              // T-72B3: V-84 / V-92S2 V12
+  ot5: { cyl: 5, idle: 66, max: 233, knock: .45, whine: 5400, tr: true, two: true },  // T-64BV: 5TDF opposed-piston, supercharger whine
+  v6:  { cyl: 6, idle: 40, max: 130, knock: .42, whine: 0, tr: true },               // BMP-2: UTD-20
+  v8t: { cyl: 8, idle: 47, max: 173, knock: .36, whine: 3800, tr: true },            // M2A2 Bradley: Cummins VTA-903T
+  v8w: { cyl: 8, idle: 40, max: 173, knock: .38, whine: 3300, tr: false },           // BTR-82A: KamAZ-740 V8 turbo
+  ot3: { cyl: 3, idle: 45, max: 140, knock: .5, whine: 4300, tr: false, two: true },  // BTR-4E: 3TD opposed-piston
+};
+const GEARS = { tank: 5, ifv: 4, apc: 5 };
+function engProfile(m) {
+  const n = GFX.model?.(m._role, m._side)?.name ?? '';
+  return /T-72/.test(n) ? 'v12' : /T-64/.test(n) ? 'ot5' : /BMP/.test(n) ? 'v6' : /Bradley/.test(n) ? 'v8t' : /BTR-4/.test(n) ? 'ot3' : /BTR/.test(n) ? 'v8w'
+    : m._role === 'tank' ? 'v12' : m._role === 'apc' ? 'v8w' : 'v6';
+}
+function seeded(sd) { return () => { sd ^= sd << 13; sd ^= sd >>> 17; sd ^= sd << 5; return (sd >>> 0) / 4294967296; }; }
+// one loop of the engine at idle: N whole cycles, every pulse a pressure kick + combustion noise + a valve tick
+function engBuffer(key) {
+  if (ENGBUF[key]) return ENGBUF[key];
+  const P = ENGP[key], c = SND.ctx, sr = c.sampleRate, F = P.idle, cyc = P.cyl / F, nc = Math.max(1, Math.round(2.4 / cyc));
+  const N = Math.round(nc * cyc * sr), b = c.createBuffer(1, N, sr), d = b.getChannelData(0), r = seeded(9001 + key.length * 77 + P.cyl);
+  const amp = Array.from({ length: P.cyl }, () => (P.two ? .85 : .72) + r() * (P.two ? .3 : .5));   // each cylinder its own strength
+  const per = 1 / F, tau = per * (P.two ? .085 : .11), tk = P.two ? .0016 : .0024;
+  // decays by recurrence (no exp per sample): the pressure kick, diesel combustion knock, injector / valve tick
+  const ts = tau * sr, kq = Math.exp(-1 / ts), nq = Math.exp(-1 / (tk * sr)), vq = Math.exp(-1 / (.0015 * sr));
+  const len = Math.min(N - 1, Math.round(ts * 9)), nlen = Math.round(tk * 7 * sr), vlen = Math.round(.0105 * sr), kn = P.knock * 1.6;
+  for (let k = 0; k < nc * P.cyl; k++) {
+    const base = Math.round((k * per + (r() - .5) * per * .07) * sr), a = amp[k % P.cyl] * (.86 + r() * .28), w = 6.283 * (900 + r() * 900) / sr;
+    let ek = Math.E, en = 1, ev = .12;
+    for (let i = 0; i < len; i++) {
+      let v = (i / ts) * ek; ek *= kq;
+      if (i < nlen) { v += (r() * 2 - 1) * en * kn; en *= nq; }
+      if (i < vlen) { v += Math.sin(w * i) * ev; ev *= vq; }
+      d[(base + i) % N] += a * v;
+    }
+  }
+  let mean = 0; for (let i = 0; i < N; i++) mean += d[i]; mean /= N;
+  let pk = 0; for (let i = 0; i < N; i++) { d[i] -= mean; pk = Math.max(pk, Math.abs(d[i])); }
+  for (let i = 0; i < N; i++) d[i] /= pk || 1;
+  return ENGBUF[key] = b;
+}
+// track links striking the sprocket and idlers: metallic clanks, uneven in timing and weight (2 s, ~10 per second)
+function trackBuffer() {
+  if (ENGBUF.trk) return ENGBUF.trk;
+  const c = SND.ctx, sr = c.sampleRate, N = sr * 2, b = c.createBuffer(1, N, sr), d = b.getChannelData(0), r = seeded(4711);
+  const modes = [640, 1080, 1720, 2480, 3350];
+  for (let k = 0; k < 20; k++) {
+    const t0 = (k * .1 + (r() - .5) * .05) * sr, a = .45 + r() * .55, f = modes.map(x => x * (.9 + r() * .2)), dec = [.022, .014, .01, .007, .005].map(x => x * (.7 + r() * .6));
+    const w = f.map(x => 6.283 * x / sr), q = dec.map(x => Math.exp(-1 / (x * sr))), e = [.55, .47, .39, .31, .23], tq = Math.exp(-1 / (.028 * sr)), nq = Math.exp(-1 / (.0012 * sr)), b0 = Math.round(t0);
+    let et = .55, en = .5;
+    for (let i = 0; i < sr * .09; i++) {
+      let v = 0;
+      for (let j = 0; j < 5; j++) { v += Math.sin(w[j] * i) * e[j]; e[j] *= q[j]; }
+      v += Math.sin(.01702 * 48000 / sr * i) * et; et *= tq;
+      if (i < 400) { v += (r() * 2 - 1) * en; en *= nq; }
+      d[(b0 + i) % N] += a * v;
+    }
+  }
+  let pk = 0; for (let i = 0; i < N; i++) pk = Math.max(pk, Math.abs(d[i])); for (let i = 0; i < N; i++) d[i] /= pk || 1;
+  return ENGBUF.trk = b;
+}
+function brownBuffer() {
+  if (ENGBUF.brown) return ENGBUF.brown;
+  const c = SND.ctx, N = c.sampleRate * 3, b = c.createBuffer(1, N, c.sampleRate), d = b.getChannelData(0); let x = 0, pk = 0;
+  for (let i = 0; i < N; i++) { x = (x + (Math.random() * 2 - 1) * .02) * .998; d[i] = x; pk = Math.max(pk, Math.abs(x)); }
+  for (let i = 0; i < N; i++) d[i] /= pk || 1;
+  return ENGBUF.brown = b;
+}
 function vehSpeed(m) {
   if (manualCtl?.unit === m) return Math.abs(manualCtl.v ?? 0);
   const st = movingMarkers.get(m); if (st?.v != null) return st.v;
+  if (movingMarkers.has(m)) return SPEEDS[m._role]?.walk[0] * .6 || 6;
   return Math.abs(COAST.get(m)?.v ?? 0);
 }
 function engStart(m) {
-  const c = SND.ctx, tracked = m._role !== 'apc';
-  const out = c.createGain(); out.gain.value = 0;
-  const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = .7;
-  const pan = c.createStereoPanner ? c.createStereoPanner() : null;
-  out.connect(lp); if (pan) { lp.connect(pan); pan.connect(SND.out); } else lp.connect(SND.out);
-  const o1 = c.createOscillator(); o1.type = 'sawtooth';
-  const o2 = c.createOscillator(); o2.type = 'square';
-  const g1 = c.createGain(); g1.gain.value = .5; const g2 = c.createGain(); g2.gain.value = .22;
-  o1.connect(g1); g1.connect(out); o2.connect(g2); g2.connect(out);
-  // combustion roughness: the note's loudness wobbles at the firing rate
-  const rough = c.createOscillator(); rough.type = 'triangle'; const rg = c.createGain(); rg.gain.value = .18; rough.connect(rg); rg.connect(g1.gain);
-  // running gear: track links clattering, or tyres on the ground
-  const nz0 = c.createBufferSource(); nz0.buffer = SND.noise; nz0.loop = true;
-  const bp = c.createBiquadFilter(); bp.type = tracked ? 'bandpass' : 'lowpass'; bp.frequency.value = tracked ? 1300 : 600; bp.Q.value = tracked ? 1.2 : .6;
-  const gr = c.createGain(); gr.gain.value = 0;
-  nz0.connect(bp); bp.connect(gr); gr.connect(out);
-  let clk = null, ck = null;
-  if (tracked) { clk = c.createOscillator(); clk.type = 'square'; ck = c.createGain(); ck.gain.value = 0; clk.connect(ck); ck.connect(gr.gain); clk.start(); }
-  o1.start(); o2.start(); rough.start(); nz0.start(0, Math.random());
-  const e = { out, lp, pan, o1, o2, rough, gr, clk, ck, tracked, nodes: [o1, o2, rough, nz0, clk].filter(Boolean) };
+  const c = SND.ctx, key = engProfile(m), P = ENGP[key], bus = SND.eng ?? SND.out, nodes = [];
+  const biq = (type, f, q, gain) => { const n = c.createBiquadFilter(); n.type = type; n.frequency.value = f; n.Q.value = q ?? .7; if (gain != null) n.gain.value = gain; return n; };
+  const gn = v => { const g = c.createGain(); g.gain.value = v; return g; };
+  const loop = (buf, off) => { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; nodes.push(s); s.start(0, off ?? Math.random() * buf.duration); return s; };
+  const out = gn(0), air = biq('lowpass', 6000, .5);                       // air absorption with distance
+  out.connect(air); let tail = air; const pan = c.createStereoPanner?.(); if (pan) { air.connect(pan); tail = pan; } tail.connect(bus);
+  // combustion → exhaust: the resonances stay put while the firing rate changes, as they do on a real exhaust and hull
+  const src = loop(engBuffer(key)); src.detune.value = (Math.random() - .5) * 80;
+  const hp = biq('highpass', 26, .7), ex1 = biq('peaking', key === 'v12' || key === 'ot5' ? 85 : 105, 1.4, 7), ex2 = biq('peaking', 290, 2.2, 4), ex3 = biq('peaking', 620, 2.5, 2.5);
+  const tone = biq('lowpass', 520, .6), gBody = gn(1);
+  src.connect(hp); hp.connect(ex1); ex1.connect(ex2); ex2.connect(ex3); ex3.connect(tone); tone.connect(gBody); gBody.connect(out);
+  const kn = biq('bandpass', 2100, .8), gK = gn(0); src.connect(kn); kn.connect(gK); gK.connect(out);   // knock rattles through the louvres
+  let wf = null, gW = null;
+  if (P.whine) { const w = loop(SND.noise); wf = biq('bandpass', P.whine * .4, 28); gW = gn(0); w.connect(wf); wf.connect(gW); gW.connect(out); }
+  const rum = loop(brownBuffer()), rf = biq('lowpass', P.tr ? 170 : 120, .7), gR = gn(0); rum.connect(rf); rf.connect(gR); gR.connect(out);
+  let clk = null, gC = null, gT = null;
+  if (P.tr) { clk = loop(trackBuffer()); const ch = biq('highpass', 180, .7); gC = gn(0); clk.connect(ch); ch.connect(gC); gC.connect(out); }
+  else { const ty = loop(SND.noise), tf = biq('bandpass', 420, .6); gT = gn(0); ty.connect(tf); tf.connect(gT); gT.connect(out); }
+  const e = { key, P, out, air, pan, src, tone, gK, wf, gW, gR, clk, gC, gT, nodes, gear: 1, rpm: 0, shiftEnd: 0 };
   ENG.set(m, e); return e;
 }
 function engStop(m, e) {
   const c = SND.ctx; ENG.delete(m);
-  try { e.out.gain.setTargetAtTime(0, c.currentTime, .12); } catch (x) {}
-  setTimeout(() => { for (const n of e.nodes) try { n.stop(); } catch (x) {} try { e.out.disconnect(); } catch (x) {} }, 600);
+  try { e.out.gain.setTargetAtTime(0, c.currentTime, .15); } catch (x) {}
+  setTimeout(() => { for (const n of e.nodes) try { n.stop(); } catch (x) {} try { e.out.disconnect(); } catch (x) {} }, 700);
 }
 setInterval(() => {
   const c = SND.ctx;
-  if (!c || c.state !== 'running' || SND.muted || document.hidden) { for (const [m, e] of [...ENG]) engStop(m, e); return; }
+  if (!c || c.state !== 'running' || SND.muted || (document.hidden && SND.bgMute !== false) || !(SND.engVol ?? 1)) { for (const [m, e] of [...ENG]) engStop(m, e); return; }
+  const b = map.getBounds(), vr = b.getNorthWest().distanceTo(b.getSouthEast()) / 2;
+  const zf = vr < 700 ? 1 : vr > 4500 ? 0 : 1 - (vr - 700) / 3800;            // zoomed far out the engines are a long way off
   const cand = [];
   for (const m of allMarkers) {
-    if (!VEHICLE_GUN[m._role] || m._removed) continue;
-    const v = vehSpeed(m), mine = manualCtl?.unit === m;
-    if (v < .15 && !mine) continue;
+    if (!VEHICLE_GUN[m._role] || m._removed || m._fire) continue;
+    const mine = manualCtl?.unit === m;
     if (m._side !== userSide && !_adminAuthed && m.getElement()?.style.display === 'none') continue;
-    const w = sndWhere(m.getLatLng()); if (w.g < .03 && !mine) continue;
-    cand.push([m, v, w, mine]);
+    const w = sndWhere(m.getLatLng()), g = w.g * (mine ? Math.max(.5, zf) : zf); if (g < .04 && !mine) continue;
+    const v = vehSpeed(m); cand.push([m, v, w, g, mine]);
   }
-  cand.sort((a, b) => (b[3] - a[3]) || (b[2].g - a[2].g));
-  const keep = new Set(cand.slice(0, 4).map(x => x[0]));
-  for (const [m, e] of [...ENG]) if (!keep.has(m)) engStop(m, e);
+  cand.sort((a, b) => (b[4] - a[4]) || ((b[1] > .15) - (a[1] > .15)) || (b[3] - a[3]));
+  const keep = cand.slice(0, 4), ks = new Set(keep.map(x => x[0]));
+  for (const [m, e] of [...ENG]) if (!ks.has(m)) engStop(m, e);
   const now = c.currentTime;
-  for (const [m, v, w, mine] of cand.slice(0, 4)) {
-    const e = ENG.get(m) ?? engStart(m), top = SPEEDS[m._role]?.walk[0] ?? 15;
-    const load = mine ? (manualCtl.drive === 'accelerating' ? 1 : manualCtl.drive === 'slowing' || manualCtl.drive === 'braking' ? .2 : .5) : (movingMarkers.get(m)?._acc ? 1 : .55);
-    const rpm = .28 + .62 * Math.min(1, v / top) + .1 * load;                       // idle → governed speed
-    const f = (m._role === 'tank' ? 26 : 32) + rpm * (m._role === 'tank' ? 52 : 62);
-    e.o1.frequency.setTargetAtTime(f, now, .25); e.o2.frequency.setTargetAtTime(f / 2, now, .25); e.rough.frequency.setTargetAtTime(f * 1.5, now, .25);
-    e.lp.frequency.setTargetAtTime(500 + rpm * 900 + load * 400, now, .2);
-    const vol = (mine ? .55 : .42) * w.g * (.45 + .4 * rpm + .25 * load);
-    e.out.gain.setTargetAtTime(Math.min(.8, vol), now, .2);
+  for (const [m, v, w, g, mine] of keep) {
+    const e = ENG.get(m) ?? engStart(m), P = e.P, top = SPEEDS[m._role]?.walk[0] ?? 15, NG = GEARS[m._role] ?? 4;
+    const drive = mine ? manualCtl.drive : movingMarkers.get(m)?._acc ? 'accelerating' : movingMarkers.has(m) ? 'cruising' : COAST.has(m) ? 'slowing' : 'stopped';
+    let load = drive === 'accelerating' || drive === 'reversing' ? 1 : drive === 'cruising' ? .55 : drive === 'braking' || drive === 'braking hard' ? .1 : drive === 'slowing' ? .15 : .05;
+    // gearbox: revs climb through each gear, drop at the shift
+    const vt = k => top * Math.pow(k / NG, .85);
+    let gr = e.gear;
+    if (v < .4) gr = 1; else { while (gr < NG && v > vt(gr) * .94) gr++; while (gr > 1 && v < vt(gr - 1) * .55) gr--; }
+    if (gr !== e.gear) { e.gear = gr; e.shiftEnd = now + .4; }
+    const shifting = now < e.shiftEnd; if (shifting) load = .05;
+    let rpm = v < .3 ? (load > .5 ? .3 : 0) : .2 + .8 * Math.min(1, v / vt(gr));
+    if (load > .5) rpm = Math.max(rpm, .38); if (shifting) rpm *= .82;
+    const F = P.idle + (P.max - P.idle) * rpm;
+    e.src.playbackRate.setTargetAtTime(F / P.idle, now, shifting ? .08 : load > .5 ? .22 : .35);
+    e.tone.frequency.setTargetAtTime(330 + rpm * 800 + load * 900, now, .15);
+    e.gK.gain.setTargetAtTime(P.knock * (.18 + .55 * load) * (.6 + .5 * rpm), now, .12);
+    if (e.gW) { e.gW.gain.setTargetAtTime((.04 + .1 * rpm * rpm) * (P.two ? 1.3 : 1), now, .25); e.wf.frequency.setTargetAtTime(P.whine * (.32 + .68 * rpm), now, .3); }
+    const run = Math.min(1, v / 9);
+    e.gR.gain.setTargetAtTime(run * (P.tr ? .55 : .3) + .05, now, .2);
+    if (e.gC) { e.gC.gain.setTargetAtTime(v > .2 ? Math.min(1, v / 2.5) * .42 : 0, now, .15); e.clk.playbackRate.setTargetAtTime(Math.min(3.2, .5 + .3 * v), now, .2); }
+    if (e.gT) e.gT.gain.setTargetAtTime(Math.pow(Math.min(1, v / 14), 1.2) * .3, now, .2);
+    const idle = v < .15 && load < .5;
+    const vol = (mine ? .34 : .26) * g * (idle ? .5 : .55 + .3 * rpm + .35 * load);
+    e.out.gain.setTargetAtTime(Math.min(.6, vol), now, .25);
+    e.air.frequency.setTargetAtTime(Math.max(600, 9000 * Math.exp(-w.d / 900)), now, .3);
     if (e.pan) e.pan.pan.setTargetAtTime(w.pan, now, .2);
-    const run = Math.min(1, v / 8);
-    e.gr.gain.setTargetAtTime(e.tracked ? .0001 : run * .5, now, .2);
-    if (e.clk) { e.clk.frequency.setTargetAtTime(Math.max(2, v * 5.5), now, .2); e.ck.gain.setTargetAtTime(run * .45, now, .2); }
   }
 }, 150);
+// build every engine's loop ahead of time, a little at a time, once sound is running
+{ const pre = setInterval(() => { if (!SND.ctx) return; clearInterval(pre);
+  const ks = [...Object.keys(ENGP), 'trk', 'brown'], next = () => { const k = ks.shift(); if (!k) return; try { k === 'trk' ? trackBuffer() : k === 'brown' ? brownBuffer() : engBuffer(k); } catch (e) {} setTimeout(next, 150); };
+  setTimeout(next, 400); }, 1000); }
+GFX.eng = ENG; GFX.engDbg = { engStart, engStop, engBuffer, trackBuffer, engProfile };
+
+// ═══ full-auto manual fire: while the button is held every soldier you control fires at the cyclic rate
+// (AK-74M ~650 rounds/min, PKM ~700); the muzzle climbs as a burst goes on, prone and bipod fire stays tighter.
+// A tap fires a short double. Each round flies on its own and does what it does when it gets there. ═══
+const CYC = { rifle: 650 / 60, mg: 700 / 60 }, MAG = { rifle: 30, mg: 100 };
+function mcShooters(m) {
+  const pts = figPoints(m), al = aliveSoldiers(m);
+  if (!al.length) return m._ammo > 0 ? [{ s: null, kit: 'rifle', from: pts[0] ?? markerPos(m), j: 0 }] : [];
+  const kits = _unitKits(m);
+  return al.slice(0, pts.length).map((s, j) => ({ s, kit: kits[j] === 'mg' ? 'mg' : 'rifle', from: pts[j], j })).filter(x => x.s.ammo > 0);
+}
+const _mcHitAt = new WeakMap();
+function mcRound(m, sh, aim, dist, T, delay, sound) {
+  const mrad = (sh.kit === 'mg' ? (m._prone ? 1.4 : 2.6) + Math.min(5, T * 3) : (m._prone ? 1.8 : 2.8) + Math.min(13, T * 9))
+    * (manualCtl?.keys?.size && /[wasd]/.test([...manualCtl.keys].join('')) ? 1.8 : 1) * ((m._suppressedUntil ?? 0) > Date.now() ? 1.4 : 1) / morAcc(m);
+  const sd = mrad / 1000 * dist + .15;
+  let to = llAdd(aim, gauss() * sd, gauss() * sd);
+  const wall = dist > 8 ? _firstBuildingOnLine(sh.from, to) : null; if (wall) to = wall;
+  if (sh.s) sh.s.ammo = Math.max(0, sh.s.ammo - 1 / MAG[sh.kit]); else m._ammo = Math.max(0, m._ammo - 1 / 30);
+  sh.n = (sh.n ?? 0) + 1;
+  const from = sh.from, rnd = sh.n;
+  BAL.fireRound({ from, to, kind: sh.kit, side: m._side, shooter: m, delay, tracer: sh.kit === 'mg' ? rnd % 4 === 1 : rnd % 5 === 0, impact: 'dirt', sound,
+    onImpact: () => { if (!wall) mcHit(m, from, to, dist); } });
+}
+function mcHit(m, from, to, dist) {
+  const now = Date.now(), toLL = L.latLng(to[0], to[1]);
+  for (const e of [...allMarkers]) {
+    if (e._side === m._side || e._removed || e._surrendered) continue;
+    const ep = markerPos(e), miss = segMeters(ep, to); if (miss > 16) continue;
+    if (VEHICLE_ARMOR[e._role]) {
+      if (miss > 9) continue;
+      const vh = vehHitTest(e, toLL, L.latLng(from[0], from[1])); if (!vh) continue;
+      if (now - (_mcHitAt.get(e) ?? 0) < 120) continue; _mcHitAt.set(e, now);
+      applyVehicleHit(e, resolveVehicleHit(e, 'rifle', from, vh), m); continue;
+    }
+    e._suppressedUntil = Math.max(e._suppressedUntil ?? 0, now + 6000 / TIME_SCALE);
+    // a hit is a round passing within a body's width of a soldier (less of him shows when he is prone or in cover)
+    const al = aliveSoldiers(e), pts = figPoints(e, true); let best = 1e9;
+    pts.forEach((p, i) => { if (e._soldiers?.length && !al[i]) return; best = Math.min(best, segMeters(p, to)); });
+    const ter = terrainAt(ep), cover = (ter === 'forest' ? .45 : ter === 'urban' ? .35 : 1) * (1 - (FORT_COVER.smallArms[e._fortLevel ?? 0] ?? 0));
+    const r = e._prone ? .22 : .36, p = Math.exp(-(best * best) / (2 * r * r)) * cover * .42;   // about 4 hits in 10 put a man out of the fight
+    if (Math.random() < p) {
+      const killed = damageUnit(e, 1);
+      if (now - (e._mcLogAt ?? 0) > 2000) { e._mcLogAt = now; unitLog(m, `Engaged ${ROLES[e._role]?.label ?? 'enemy'} at ${Math.round(dist)} m — ${killed ? 'target destroyed' : 'hit'}`); }
+      if (!killed && now - (e._mcSyncAt ?? 0) > 500) { e._mcSyncAt = now; fbSyncAnyUnit(e); }
+    }
+  }
+}
+_mcRifle = function (st, m) {
+  const t = performance.now(), fa = st._fa ?? (st._fa = { last: 0, since: 0, acc: [] });
+  const fresh = t - fa.last > 140;                                 // a new press (the trigger was let go in between)
+  const dt = fresh ? 0 : Math.min(.1, (t - fa.last) / 1000); fa.last = t;
+  const sh = mcShooters(m);
+  if (!sh.length) { if (t - (fa.toast ?? 0) > 1500) { fa.toast = t; _mcToast('Out of ammunition', '#ef5350'); } st.firing = false; return; }
+  const from = markerPos(m), aim = [st.aim.lat, st.aim.lng], dist = segMeters(from, aim), range = Math.max(unitRangeM(m), 400);
+  if (dist > range * 1.6) { if (fresh) _mcToast(`Beyond effective range (${Math.round(range)} m)`); return; }
+  if (!movingMarkers.has(m)) { m._heading = bearingDeg(from, aim); applyUnitOrientation(m); }
+  if (fresh) { fa.since = t; fa.acc = sh.map(() => 1 - Math.random() * .25); }
+  const T = (t - fa.since) / 1000;
+  let fired = 0;
+  if (!st.firing) {                                                // a tap: a quick double from each
+    sh.forEach((x, i) => { for (let q = 0; q < 2; q++) mcRound(m, x, aim, dist, q * .09, i * 25 + q * 92, i < 3 || q === 0); fired += 2; });
+  } else sh.forEach((x, i) => {
+    fa.acc[i] = (fa.acc[i] ?? 1) + dt * CYC[x.kit] * (.95 + (x.j % 3) * .04);
+    while (fa.acc[i] >= 1 && x.s?.ammo !== 0) { fa.acc[i] -= 1; mcRound(m, x, aim, dist, T, 0, i < 2 || fired % 2 === 0); fired++; }
+  });
+  if (!fired) return;
+  if (m._soldiers?.length) m._ammo = aliveSoldiers(m).reduce((s, x) => s + x.ammo, 0);
+  m._spottedUntil = Math.max(m._spottedUntil ?? 0, Date.now() + 30000 / TIME_SCALE);   // muzzle flash gives the position away
+  if (t - (fa.sync ?? 0) > 700) { fa.sync = t; fbSyncAnyUnit(m); }
+  if (activePanel === m && t - (fa.hud ?? 0) > 250) { fa.hud = t; try { renderPanel(); } catch (x) {} }
+};
+
+// ═══ prisoners: foot troops give up when their morale has gone and the fight is lost to them — out of ammunition,
+// outnumbered at close quarters, surrounded, facing armour with nothing to fight it, cut off from friends.
+// Friendly armour or a strong friendly force close by keeps them in the fight. A unit that has surrendered stops
+// fighting and takes no orders; enemy infantry that reaches it (≈35 m, a few seconds) takes the men prisoner and
+// sends them to the rear. If the enemy goes away and friends come up (or nerve returns), they rejoin. ═══
+const POW = { blue: { taken: 0, lost: 0 }, red: { taken: 0, lost: 0 } };
+const uName = m => GFX.model?.(m._role, m._side)?.name ?? (m._role === 'infantry' ? (m._squadOf ? 'Detached team' : 'Rifle squad') : ROLES[m._role]?.label ?? 'Unit');
+function ammoFrac(m) { const R = ammoRounds(m); if (R) return R.max ? R.cur / R.max : 0; return m._maxAmmo > 0 ? (m._ammo ?? 0) / m._maxAmmo : 1; }
+function surVis(m) {
+  const el = m.getElement?.(); if (!el) return;
+  const on = !!m._surrendered; el.classList.toggle('u-sur', on);
+  let f = el.querySelector(':scope > .u-flag');
+  if (on && !f) { f = document.createElement('div'); f.className = 'u-flag'; f.title = 'Surrendered'; el.appendChild(f); } else if (!on && f) f.remove();
+}
+function surrender(m, why) {
+  m._surrendered = Date.now(); m._capT = 0; m._surQuiet = 0;
+  for (const [a, f] of [...activeFights]) if (a === m || f?.defender === m) endFight(a);
+  clearRoute(m); COAST.delete(m);
+  if (manualCtl?.unit === m) exitManual('The unit has surrendered');
+  if (m._prone) setProne(m, false);
+  m._fortifying = false; m._pace = 'walk';
+  surVis(m);
+  unitLog(m, `Surrendered — ${why}`);
+  if (m._side === userSide || _adminAuthed) showToast(`${uName(m)} (${m._count}) has surrendered — ${why}`, '#ef5350', 8000);
+  const p = markerPos(m);
+  for (const o of allMarkers) { if (o === m || o._removed) continue; const d = segMeters(markerPos(o), p); if (d < 400) morAdd(o, o._side === m._side ? -6 : 3); }
+  fbSyncAnyUnit(m);
+  if (activePanel === m) renderPanel();
+}
+function unsurrender(m, why) {
+  m._surrendered = 0; m._capT = 0; m._surQuiet = 0; m._mor = Math.max(morOf(m), 30);
+  surVis(m); unitLog(m, `Back in the fight — ${why}`);
+  if (m._side === userSide || _adminAuthed) showToast(`${uName(m)} is back in the fight — ${why}`, '#69f0ae', 6000);
+  fbSyncAnyUnit(m); if (activePanel === m) renderPanel();
+}
+// enemies on more than half the compass around them
+function encircled(brg) {
+  if (brg.length < 2) return false;
+  const s = [...brg].sort((a, b) => a - b); let gap = 360 - s[s.length - 1] + s[0];
+  for (let i = 1; i < s.length; i++) gap = Math.max(gap, s[i] - s[i - 1]);
+  return gap < 180;
+}
+function surrenderCheck(m, now) {
+  const mor = morOf(m);
+  if (mor >= 30) return;
+  const p = markerPos(m); let dmin = 1e9, en = 0, eArm = false, fr = 0, fArm = false; const brg = [];
+  for (const o of allMarkers) {
+    if (o === m || o._removed || o._surrendered) continue;
+    const q = markerPos(o), d = segMeters(p, q), veh = !!VEHICLE_ARMOR[o._role];
+    if (o._side !== m._side) {
+      if (d < dmin) dmin = d;
+      if (d < 300) { en += (veh ? (o._role === 'tank' ? 6 : 4) : (o._count ?? 1)) * (d < 150 ? 1 : .5); brg.push(bearingDeg(p, q)); if (veh && d < 200) eArm = true; }
+    } else if (!o._broken) { if (d < 300) fr += veh ? 4 : (o._count ?? 1); if (veh && d < 400) fArm = true; }
+  }
+  if (dmin > 150) return;
+  const own = Math.max(1, m._count ?? 1), ratio = en / (own + fr), am = ammoFrac(m), enc = encircled(brg);
+  const noAT = !aliveSoldiers(m).some(s => s.kit === 'rpg');
+  if (!(m._broken || am < .15 || enc)) return;
+  let S = .15;
+  S += Math.max(0, Math.min(1.2, (ratio - 1) / 2.5));
+  S += am < .03 ? 1.1 : am < .15 ? .5 : am < .35 ? .15 : 0;
+  if (enc) S += .5;
+  if (eArm && noAT) S += .35;
+  if ((m._suppressedUntil ?? 0) > now || now - (m._lastHitAt ?? 0) < 15000) S += .25;
+  const tot = m._soldiers?.length ?? own; if (tot > 1 && own / tot <= .5) S += .25;
+  if (!fr) S += .3;
+  if (own <= 2) S += .15;
+  if (fArm) S *= .4;
+  if ((m._fortLevel ?? 0) >= 3) S *= .75;
+  const cf = dmin < 40 ? 1 : dmin < 80 ? .65 : .3, h = Math.min(.3, .09 * ((30 - mor) / 30) * cf * S);
+  if (Math.random() >= h) return;
+  const why = am < .03 ? 'out of ammunition' : enc ? 'surrounded' : ratio > 2.5 ? 'heavily outnumbered' : eArm && noAT ? 'enemy armour on top of them, nothing to fight it with' : !fr ? 'cut off from friendly troops' : 'morale gone under fire';
+  surrender(m, why);
+}
+function capture(s, c) {
+  const n = Math.max(1, s._count ?? 1), at = markerPos(s), sd = s._side, by = c._side;
+  if (s._uid) _killedUidCache.add(s._uid);
+  if (_fbDb && s._uid) _fbDb.ref('unit_kills/' + s._uid).set({ killedAt: Date.now(), clientId: _fbClientId, reason: 'captured', side: sd, role: s._role, n, by }).catch(() => {});
+  const name = uName(s);
+  removeUnit(s);
+  if (sd === userSide || _adminAuthed) try { fbRemoveUnit(s); } catch (x) {}
+  POW[by].taken += n; POW[sd].lost += n;
+  _casualties[sd].own += n; _casualties[by].enemyKnown += n; _refreshCasBox();
+  morAdd(c, 6);
+  for (const o of allMarkers) { const d = segMeters(markerPos(o), at); if (d < 400 && o !== c) morAdd(o, o._side === by ? 3 : -5); }
+  unitLog(c, `Took ${n} prisoner${n > 1 ? 's' : ''} (${name})`);
+  if (by === userSide || _adminAuthed) showToast(`${uName(c)} took ${n} prisoner${n > 1 ? 's' : ''} — ${name}`, '#69f0ae', 6000);
+  if (sd === userSide) showToast(`${name} (${n}) taken prisoner by the enemy`, '#ef5350', 7000);
+  powMarch(n, at, c);
+}
+// the prisoners walk to the rear, hands up, and are gone after a couple of minutes
+function powMarch(n, at, c) {
+  const th = nearestThreat(c), brg = th ? bearingDeg(th, at) : ((c._heading ?? 0) + 180) % 360;
+  const figs = Array.from({ length: Math.min(n, 8) }, () => '<i></i>').join('');
+  const mk = L.marker(at, { interactive: false, keyboard: false, zIndexOffset: 200, icon: L.divIcon({ className: 'pow-mk', iconSize: [0, 0], html: `<div class="pow-f">${figs}</div><div class="pow-l">POW (${n})</div>` }) }).addTo(map);
+  let p = at, walked = 0;
+  const iv = setInterval(() => {
+    if (walked > 160) { clearInterval(iv); mk.getElement()?.classList.add('gone'); setTimeout(() => map.removeLayer(mk), 1200); return; }
+    const step = 1.25 * .5; walked += step; p = llAdd(p, Math.cos(brg * D2R) * step, Math.sin(brg * D2R) * step); mk.setLatLng(p);
+  }, 500);
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const m of [...allMarkers]) {
+    if (m._removed) continue;
+    if (!!m._surrendered !== m.getElement?.()?.classList.contains('u-sur')) surVis(m);
+    if (!isFoot(m)) continue;
+    if (!m._surrendered) { if (mine(m)) surrenderCheck(m, now); continue; }
+    const p = markerPos(m);
+    // capture: one of my foot units next to an enemy that has given up
+    let cap = null;
+    for (const c of allMarkers) if (c._side !== m._side && !c._removed && !c._surrendered && !c._broken && isFoot(c) && (c._count ?? 0) > 0 && mine(c) && segMeters(markerPos(c), p) < 35) { cap = c; break; }
+    if (cap) { m._capT = (m._capT ?? 0) + 1; if (m._capT >= 3) { capture(m, cap); continue; } } else m._capT = 0;
+    // rejoining: the enemy has gone and friends have come up (or they have pulled themselves together)
+    if (!mine(m)) continue;
+    let enemy = false, friend = false;
+    for (const o of allMarkers) { if (o === m || o._removed || o._surrendered) continue; const d = segMeters(markerPos(o), p); if (o._side !== m._side) { if (d < 200) enemy = true; } else if (d < 150 && !o._broken) friend = true; }
+    m._surQuiet = enemy ? 0 : (m._surQuiet ?? 0) + 1;
+    if (m._surQuiet >= 20 && (friend || morOf(m) >= 35)) unsurrender(m, friend ? 'friendly troops reached them' : 'the enemy has gone');
+  }
+}, 1000);
+// prisoners taken on another client
+{ const hook = setInterval(() => {
+  if (typeof _fbDb === 'undefined' || !_fbDb) return; clearInterval(hook);
+  const t0 = Date.now();
+  _fbDb.ref('unit_kills').on('child_added', snap => {
+    const d = snap.val(); if (!d || d.reason !== 'captured' || d.clientId === _fbClientId || !POW[d.side] || !POW[d.by] || (d.killedAt ?? 0) < t0 - 5000) return;
+    POW[d.by].taken += d.n; POW[d.side].lost += d.n; _casualties[d.side].own += d.n; _casualties[d.by].enemyKnown += d.n; _refreshCasBox();
+    if (d.side === userSide) showToast(`${d.n} of our soldiers taken prisoner (${ROLES[d.role]?.label ?? 'unit'})`, '#ef5350', 7000);
+    else if (d.by === userSide) showToast(`Our troops took ${d.n} prisoner${d.n > 1 ? 's' : ''}`, '#69f0ae', 6000);
+  });
+}, 1000); }
+// no fighting with (or by) troops who have surrendered
+{ const base = findEnemiesInRange; findEnemiesInRange = function () { return base.apply(this, arguments).filter(e => !e._surrendered); }; }
+{ const base = startFight; startFight = function (a, d) { if (a?._surrendered || d?._surrendered) return; return base.apply(this, arguments); }; }
+{ const base = fightTick; fightTick = function (a, d) { if (a?._surrendered || d?._surrendered) { endFight(a); return; } return base.apply(this, arguments); }; }
+{ const base = _orderUnits;
+  _orderUnits = function () {
+    const all = base.apply(this, arguments), ok = all.filter(m => !m._surrendered);
+    if (ok.length < all.length && Date.now() - (_orderUnits._sw ?? 0) > 4000 && (_orderUnits._sw = Date.now())) showToast(`${all.length - ok.length} unit${all.length - ok.length > 1 ? 's have' : ' has'} surrendered — they take no orders`, '#ffa726');
+    return ok;
+  }; }
+{ const base = window._pa;
+  window._pa = function (action) {
+    if (activePanel?._surrendered && !/^(sel-|tab|info|close)/.test(action)) { showToast('This unit has surrendered — it takes no orders', '#ffa726'); return; }
+    return base.apply(this, arguments);
+  }; }
+{ const base = toggleManual; toggleManual = function () { if (!manualCtl && activePanel?._surrendered) { showToast('This unit has surrendered', '#ffa726'); return; } return base.apply(this, arguments); }; }
+{ const base = unitState; unitState = function (m) { return m._surrendered ? ['SURRENDERED', 's-bad'] : base.apply(this, arguments); }; }
+{ const base = _restoreUnitDom; _restoreUnitDom = function (m) { base(m); try { surVis(m); } catch (e) {} }; }
+{ const base = _refreshCasBox;
+  _refreshCasBox = function () {
+    base.apply(this, arguments);
+    const box = document.getElementById('cas-box'); if (!box) return;
+    let el = document.getElementById('cas-pow'); if (!el) { el = document.createElement('div'); el.id = 'cas-pow'; el.className = 'cas-pow'; box.appendChild(el); }
+    const s = POW[userSide]; el.textContent = s ? `POW: taken ${s.taken} · lost ${s.lost}` : `POW blue ${POW.blue.taken}/${POW.blue.lost} · red ${POW.red.taken}/${POW.red.lost}`;
+    el.style.display = POW.blue.taken + POW.red.taken ? '' : 'none';
+  }; }
+GFX.pow = { POW, surrender, unsurrender, capture, surrenderCheck }; GFX.figPoints = figPoints;
+
+// ═══ settings ═══
+const CFG_DEF = { vol: .7, muted: false, sfx: 1, eng: 1, ui: true, bgMute: true, los: true, fx: 'high', tracers: true, tracks: true, forts: true,
+  syms: true, labels: true, bars: true, perf: false, hiDpi: true, popups: true, wheel: 3, pan: 3 };
+const CFG = Object.assign({}, CFG_DEF, { vol: SND.vol, muted: SND.muted, los: LOS.on, perf: !!PERF.on }, JSON.parse(localStorage.getItem('vpi_cfg') || '{}'));
+const cfgSave = () => localStorage.setItem('vpi_cfg', JSON.stringify(CFG));
+const FXK = { low: .35, medium: .7, high: 1 };
+{ const base = GFX.FX.emit; GFX.FX.emit = function (p) { const k = FXK[CFG.fx] ?? 1; if (k < 1 && Math.random() > k) return; return base.call(this, p); }; }
+{ const base = SND.click; SND.click = function () { if (CFG.ui) return base.apply(this, arguments); }; }
+{ const base = _fireToast; _fireToast = function () { if (CFG.popups) return base.apply(this, arguments); }; }
+function cfgApply(k) {
+  const all = !k;
+  if (all || k === 'vol' || k === 'muted') sndSet(CFG.vol, CFG.muted);
+  if (all || k === 'sfx' || k === 'eng') { SND.sfxVol = CFG.sfx; SND.engVol = CFG.eng; if (SND.sfx) { SND.sfx.gain.setTargetAtTime(CFG.sfx, SND.ctx.currentTime, .05); SND.eng.gain.setTargetAtTime(CFG.eng, SND.ctx.currentTime, .05); } }
+  if (all || k === 'bgMute') SND.bgMute = CFG.bgMute;
+  if (k === 'los' && LOS.on !== CFG.los) losToggle();
+  if (all || k === 'tracers') TR.on = CFG.tracers;
+  if (all || k === 'tracks') { const L_ = GFX.tracks?.layer; if (L_) { if (CFG.tracks && !map.hasLayer(L_)) L_.addTo(map); else if (!CFG.tracks && map.hasLayer(L_)) map.removeLayer(L_); } }
+  if (all || k === 'forts') { FG.detail = CFG.forts; if (CFG.forts && !map.hasLayer(FG.layer)) FG.layer.addTo(map); else if (!CFG.forts && map.hasLayer(FG.layer)) map.removeLayer(FG.layer); fgLines(); }
+  if (all || k === 'syms') { window._symsOn = CFG.syms; zoomClasses(); }
+  if (all || k === 'labels') document.body.classList.toggle('no-labels', !CFG.labels);
+  if (all || k === 'bars') document.body.classList.toggle('no-bars', !CFG.bars);
+  if (k === 'perf') perfToggle(CFG.perf);
+  if (all || k === 'hiDpi') { const was = window._hiDpi; window._hiDpi = CFG.hiDpi; if (!all && was !== CFG.hiDpi) { try { realisticLayer.redraw(); } catch (e) {} FG.layer.redraw(); } }
+  if (all || k === 'wheel') map.options.wheelPxPerZoomLevel = [0, 140, 95, 60, 42, 28][CFG.wheel] ?? 60;
+  if (all || k === 'pan') { window._panMul = [0, .4, .7, 1, 1.4, 2][CFG.pan] ?? 1; map.keyboard?._setPanDelta?.(80 * window._panMul); }
+}
+IC.cog = '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M21.2 12h-2.6M5.4 12H2.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8M18.5 18.5l-1.8-1.8M7.3 7.3L5.5 5.5"/><circle cx="12" cy="12" r="6.6"/>';
+function openSettings(sec) {
+  let p = document.getElementById('cfg-panel');
+  if (!p) {
+    p = document.createElement('div'); p.id = 'cfg-panel';
+    const sl = (k, label, min, max, step, fmt) => `<label class="cf-row cf-sl"><span>${label}</span><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${CFG[k]}"><em data-v="${k}">${fmt(CFG[k])}</em></label>`;
+    const ck = (k, label, hint) => `<label class="cf-row cf-ck"><input type="checkbox" data-k="${k}"${CFG[k] ? ' checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
+    const pc = v => Math.round(v * 100) + '%', sp = v => ['', 'Slowest', 'Slow', 'Normal', 'Fast', 'Fastest'][v];
+    const keys = [['RMB', 'Move the selection · Shift+RMB adds a waypoint'], ['LMB', 'Select · drag for a box · double-click a whole squad'], ['MMB drag', 'Pan the map · wheel zooms'],
+      ['E', 'Take manual control of the selected unit (or the soldiers you picked)'], ['W A S D', 'Manual: move / drive · Shift sprints (on foot)'], ['LMB hold', 'Manual: fire — full auto while held; a tap fires a short double'],
+      ['Space', 'Manual vehicle: hard brake'], ['Arrow keys', 'Pan the camera'], ['Esc', 'Leave manual control · close panels'],
+      ['F / U', 'Attack · suppress'], ['Q', 'Throw grenade'], ['V', 'Sprint / walk'], ['Z', 'Go prone'], ['C', 'Dig in'], ['H', 'Hold position'], ['X', 'Stop / cease fire'], ['M · G', 'Merge · regroup'], ['B', 'Board / dismount'], ['1 · 2', 'AP · HE rounds']];
+    p.innerHTML = `<div class="cf-head"><b>Settings</b><button class="cf-x" title="Close (Esc)">×</button></div><div class="cf-body">
+      <section data-sec="audio"><h4>Audio</h4>${ck('muted', 'Mute all sound')}${sl('vol', 'Master volume', 0, 1, .01, pc)}${sl('sfx', 'Weapons &amp; explosions', 0, 1.5, .05, pc)}${sl('eng', 'Engines', 0, 1.5, .05, pc)}
+        ${ck('ui', 'Interface clicks')}${ck('bgMute', 'Silent when the game is in the background')}</section>
+      <section data-sec="gfx"><h4>Graphics</h4>${ck('los', 'Line-of-sight shading')}<label class="cf-row cf-sel"><span>Smoke, dust &amp; sparks</span><select data-k="fx"><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+        ${ck('tracers', 'Bullet streaks', 'Cannon rounds and rockets always show')}${ck('tracks', 'Track marks on the ground')}${ck('forts', 'Detailed fortifications', 'Off: coloured lines only — fastest')}
+        ${ck('hiDpi', 'Sharp map on high-DPI screens', 'Off saves graphics memory')}${ck('perf', 'Performance window (FPS)')}</section>
+      <section data-sec="ui"><h4>Map &amp; interface</h4>${ck('syms', 'Unit symbols when zoomed out')}${ck('labels', 'Unit names on the map')}${ck('bars', 'Morale and ammunition bars on units')}${ck('popups', 'Hit confirmations')}
+        ${sl('wheel', 'Mouse-wheel zoom speed', 1, 5, 1, sp)}${sl('pan', 'Arrow-key pan speed', 1, 5, 1, sp)}</section>
+      <section data-sec="keys"><h4>Controls</h4><div class="cf-keys">${keys.map(([k, d]) => `<kbd>${k}</kbd><span>${d}</span>`).join('')}</div></section>
+      <div class="cf-foot"><button class="cf-reset">Reset to defaults</button></div></div>`;
+    document.body.appendChild(p);
+    const fmtOf = { vol: pc, sfx: pc, eng: pc, wheel: sp, pan: sp };
+    p.querySelector('select[data-k=fx]').value = CFG.fx;
+    p.addEventListener('input', e => {
+      const el = e.target, k = el.dataset.k; if (!k) return;
+      CFG[k] = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : +el.value;
+      if (k === 'vol' && CFG.vol > 0 && CFG.muted) { CFG.muted = false; p.querySelector('[data-k=muted]').checked = false; }
+      const v = p.querySelector(`[data-v="${k}"]`); if (v) v.textContent = fmtOf[k](CFG[k]);
+      sndInit(); cfgApply(k); cfgSave();
+    });
+    p.querySelector('.cf-x').onclick = () => p.classList.remove('show');
+    p.querySelector('.cf-reset').onclick = () => { const keep = { perf: CFG.perf }; Object.assign(CFG, CFG_DEF, keep); cfgSave(); cfgApply(); if (LOS.on !== CFG.los) losToggle(); p.remove(); openSettings(); };
+    addEventListener('keydown', e => { if (e.key === 'Escape' && p.classList.contains('show')) { p.classList.remove('show'); e.stopPropagation(); } }, true);
+    addEventListener('pointerdown', e => { if (p.classList.contains('show') && !p.contains(e.target) && !e.target.closest?.('#cfg-btn, #snd-btn')) p.classList.remove('show'); }, true);
+  }
+  // reflect what may have changed elsewhere (LOS / perf buttons, mute)
+  CFG.los = LOS.on; CFG.perf = !!PERF.on; CFG.muted = SND.muted; CFG.vol = SND.vol;
+  for (const el of p.querySelectorAll('input[data-k]')) { const k = el.dataset.k; if (el.type === 'checkbox') el.checked = !!CFG[k]; else el.value = CFG[k]; }
+  p.classList.add('show');
+  if (sec) p.querySelector(`[data-sec="${sec}"]`)?.scrollIntoView({ block: 'start' });
+}
+window.openSettings = openSettings;
+cfgApply();
+setTimeout(() => {
+  const tb = document.getElementById('toolbar'), sb = document.getElementById('snd-btn'); if (!tb) return;
+  const b = document.createElement('button'); b.className = 'tb-btn'; b.id = 'cfg-btn'; b.dataset.tip = 'Settings'; b.innerHTML = svg('cog');
+  b.onclick = e => { e.stopPropagation(); const p = document.getElementById('cfg-panel'); if (p?.classList.contains('show')) p.classList.remove('show'); else openSettings(); };
+  (sb ?? document.getElementById('los-btn'))?.after(b);
+  if (sb) { sb.dataset.tip = 'Sound · volume'; sb.onclick = e => { e.stopPropagation(); sndInit(); openSettings('audio'); }; }
+}, 50);
 })();
 
 </script>
