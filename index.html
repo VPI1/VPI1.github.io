@@ -1128,9 +1128,9 @@ const ROLES = {
   // Tank: T-72B3/T-80BVM (RU) · T-64BV/T-72AMT (UA) — 125mm main gun, ERA+composite armor
   tank:      { label: 'Tank',        minKm: 0.1,  maxKm: 2.0  },
   // IFV: BMP-2/BMP-3 (RU/UA) — 30mm autocannon, aluminium hull, 3 crew + 7 dismounts
-  ifv:       { label: 'IFV (BMP)',   minKm: 0.1,  maxKm: 1.5  },
+  ifv:       { label: 'IFV',         minKm: 0.1,  maxKm: 1.5  },
   // APC: BTR-82A/BTR-80 (RU/UA) — 30mm/14.5mm, steel hull, 3 crew + 7 dismounts
-  apc:       { label: 'APC (BTR)',   minKm: 0.1,  maxKm: 1.2  },
+  apc:       { label: 'APC',         minKm: 0.1,  maxKm: 1.2  },
 };
 const kmToDeg = km => km / 111.32;
 // Indirect-fire weapon range (km) — single source for aiming, auto-fire and the range rings
@@ -1333,11 +1333,7 @@ const VEH_BOX_M = { tank: 10, ifv: 9.2, apc: 9.9 };   // metres covered by the 4
 
 // Builds the figures for one unit (shared by live markers and last-known-position ghosts)
 function _unitBody(side, count, role, mangalHp, ghost, kits) {
-  if (VEHICLE_GUN[role]) {
-    return { cls: 'u-veh', style: `--L:${VEH_BOX_M[role] ?? 9.5}`,
-      html: `<svg class="veh-hdg" viewBox="0 0 48 48">${_vehHull(role, mangalHp > 0, side)}</svg>
-             <svg class="veh-gun" viewBox="0 0 48 48"><g class="tur-g" style="transform-origin:24px ${_TURRET_PIV[role] ?? 24}px">${_vehTurret(role, side)}</g></svg>` };
-  }
+  if (VEHICLE_GUN[role]) return GFX.vehBody(role, side, mangalHp, ghost);
   const crewRoles = { mortar: 3, artillery: 4, mavic: 3, fpv: 3 };
   let n = Math.max(1, Math.min(8, count || 1));
   if (crewRoles[role]) n = Math.max(1, Math.min(crewRoles[role], count || 1));
@@ -1345,10 +1341,10 @@ function _unitBody(side, count, role, mangalHp, ghost, kits) {
   const kindOf = i => role === 'infantry' ? (kits ? (kits[i] ?? 'rifle') : i === 2 && n >= 4 ? 'mg' : i === 3 && n >= 5 ? 'rpg' : 'rifle')
     : role === 'mavic' || role === 'fpv' ? 'op' : 'crew';
   if (role === 'mortar') {
-    eq = `<div class="u-eq" style="--x:0;--y:-.55;--s:1.7;--mn:14px">${_EQ_SVG.mortar}</div><div class="u-eq" style="--x:.95;--y:.2;--s:.9;--mn:8px">${_EQ_SVG.crate}</div>`;
+    eq = `<div class="u-eq" style="--x:0;--y:-.55;--s:1.7;--mn:16px">${GFX.eqImg('mortar')}</div><div class="u-eq" style="--x:.95;--y:.2;--s:.8;--mn:10px">${GFX.eqImg('crate')}</div>`;
     pos = pos.map(([x, y]) => [x * 1.1, y * .6 + .7]);
   } else if (role === 'artillery') {
-    eq = `<div class="u-eq" style="--x:0;--y:-.2;--s:7.5;--mn:30px">${_EQ_SVG.howitzer}</div>`;
+    eq = `<div class="u-eq" style="--x:0;--y:-.2;--s:10.4;--mn:46px">${GFX.eqImg('howitzer')}</div>`;
     pos = pos.map(([x, y], i) => [i % 2 ? 1.35 : -1.35, -.3 + Math.floor(i / 2) * .9]);
   } else if (role === 'mavic' || role === 'fpv') {
     eq = `<div class="u-eq" style="--x:.05;--y:-1.05;--s:${role === 'mavic' ? .9 : .5};--mn:${role === 'mavic' ? 13 : 10}px">${_EQ_SVG[role === 'mavic' ? 'uav' : 'fpv']}</div>`;
@@ -1358,7 +1354,7 @@ function _unitBody(side, count, role, mangalHp, ghost, kits) {
   const gw = 2 * Math.max(.6, ...xs) + (role === 'artillery' ? .6 : 0);
   const gh = Math.max(2 * Math.max(.6, ...ys) + (eq ? .4 : 0), role === 'artillery' ? 3.4 : role === 'mortar' ? 2.4 : 0);
   const badge = _DBADGE[role] && !ghost ? `<div class="u-dbadge" style="background:${_DBADGE[role].bg}">${_DBADGE[role].svg}</div>` : '';
-  const figs = pos.map(([x, y], i) => `<div class="u-f" style="--x:${x};--y:${y};--r:${_ROT[i]}deg">${_figSvg(side, kindOf(i))}${badge}</div>`).join('');
+  const figs = pos.map(([x, y], i) => `<div class="u-f" style="--x:${x};--y:${y};--r:${_ROT[i]}deg">${GFX.fig(side, kindOf(i))}${badge}</div>`).join('');
   return { cls: 'u-grp', style: `--gw:${gw.toFixed(2)};--gh:${gh.toFixed(2)}`, html: `<div class="u-form">${eq}${figs}</div>` };
 }
 
@@ -1380,13 +1376,11 @@ function soldierIcon(side, count, role = '', mangalHp = null, kits = null) {
 function applyUnitOrientation(m) {
   const el = m.getElement(); if (!el) return;
   if (VEHICLE_GUN[m._role]) {
-    const h = m._heading ?? 0;
+    const h = m._heading ?? 0, rel = (((m._turretHdg ?? h) - h + 540) % 360) - 180;
+    m._cssH = GFX.cont(m._cssH, h); m._cssT = GFX.cont(m._cssT, rel);
     const hull = el.querySelector('.veh-hdg'), gun = el.querySelector('.veh-gun');
-    if (hull) hull.style.transform = `rotate(${h}deg)`;
-    if (gun) {
-      gun.style.transform = `rotate(${h}deg)`;
-      const tg = gun.firstElementChild; if (tg) tg.style.transform = `rotate(${(((m._turretHdg ?? h) - h + 540) % 360) - 180}deg)`;
-    }
+    if (hull) hull.style.transform = `rotate(${m._cssH}deg)`;
+    if (gun) gun.style.transform = `rotate(${m._cssT}deg)`;
     return;
   }
   // idle groups get a stable per-unit facing so the map doesn't look stamped
@@ -1394,7 +1388,8 @@ function applyUnitOrientation(m) {
     let hsh = 0; for (const ch of String(m._uid ?? '')) hsh = (hsh * 31 + ch.charCodeAt(0)) | 0;
     m._idleHdg = (hsh >>> 0) % 360;
   }
-  el.style.setProperty('--hd', Math.round(m._heading ?? m._idleHdg) + 'deg');
+  m._cssH = GFX.cont(m._cssH, Math.round(m._heading ?? m._idleHdg));
+  el.style.setProperty('--hd', m._cssH + 'deg');
 }
 // Multi-select highlight (shift-click / box select)
 function setMultiSel(m, on) { if (on) selectedMarkers.add(m); else { selectedMarkers.delete(m); m._selPartial = false; } _paintSel(m); }
@@ -3191,9 +3186,11 @@ function _buildActTab(m, now, moving) {
     const _va = VEHICLE_ARMOR[m._role];
     const _ms = MANGAL_STATS[m._role];
     h += `<div class="psec">Vehicle · ${ROLES[m._role]?.label ?? m._role}${m._immobilized ? ' <span style="color:#ef5350;font-weight:700">⚠ IMMOBILIZED</span>' : ''}</div>`;
-    h += `<div class="pb-note">${_va.gun}</div>`;
+    const _vm = GFX.model(m._role, m._side);
+    h += `<div class="pb-note" style="color:#e0e0e0;font-weight:700">${_vm?.name ?? ''}</div>`;
+    h += `<div class="pb-note">${_vm?.gun ?? _va.gun}</div>`;
     h += `<div class="pb-note">Crew: ${m._count}/${_va.crew}${_va.passengers > 0 ? ` · Dismount cap: ${_va.passengers}` : ''}${m._immobilized ? ' · <span style="color:#ef5350">immobilized</span>' : ''}</div>`;
-    h += `<div class="pb-note" style="color:#90a4ae;font-size:10px">${_va.desc} · Road speed ${_va.speed_kmh} km/h</div>`;
+    h += `<div class="pb-note" style="color:#90a4ae;font-size:10px">${_vm?.desc ?? _va.desc} · ${_vm ? `${_vm.L} × ${_vm.W} m` : ''} · Road speed ${_va.speed_kmh} km/h</div>`;
     h += `<div class="pb-note" style="color:#aaa;font-size:10px">Thermal optics — ${unitRangeM(m)}m detection range</div>`;
     h += vehDamagePanelHtml(m, m._side === userSide || _adminAuthed);
     if (VEH_PASSENGER_CAP[m._role] > 0 && (m._side === userSide || _adminAuthed)) {
@@ -5352,23 +5349,7 @@ function mavicDroneIcon() {
   });
 }
 // Supply pickup/truck seen from above (replaces the emoji convoy marker)
-function convoyIcon(side) {
-  const cab = side === 'blue' ? '#c9ced3' : '#b7b09a';
-  return L.divIcon({
-    className: '',
-    html: `<div style="width:22px;height:34px;filter:drop-shadow(1px 3px 2px rgba(0,0,0,.6))">
-      <svg viewBox="0 0 22 34" width="22" height="34">
-        <rect x="2" y="1" width="18" height="32" rx="4" fill="${cab}" stroke="#202224" stroke-width=".9"/>
-        <path d="M4 7 Q11 4.5 18 7 L17.4 11 Q11 9.6 4.6 11 Z" fill="#2a3238"/>
-        <rect x="4.2" y="12" width="13.6" height="6" rx="1.2" fill="${cab}" stroke="#7c8186" stroke-width=".6"/>
-        <path d="M4.6 18.6 Q11 17.4 17.4 18.6 L17 20 Q11 19.2 5 20 Z" fill="#2a3238"/>
-        <rect x="3.6" y="21.5" width="14.8" height="10" rx="1" fill="#6b5a3a" stroke="#202224" stroke-width=".6"/>
-        <path d="M5 24 H17 M5 27 H17 M5 30 H17" stroke="#4b3e26" stroke-width=".8"/>
-        <rect x="${side === 'blue' ? 6 : 6}" y="22.5" width="10" height="2.6" rx=".6" fill="${side === 'blue' ? '#1d6ad6' : '#c9342b'}"/>
-      </svg></div>`,
-    iconSize: [22, 34], iconAnchor: [11, 17]
-  });
-}
+function convoyIcon(side) { return GFX.truckIcon(side); }   // Ural-4320 (RU) / KrAZ-6322 (UA), true scale
 
 function polyAreaM2(pts) {
   if (!pts || pts.length < 3) return 1000;
@@ -7230,6 +7211,7 @@ function initFirebase() {
         if (_ukData && _ukData.clientId === _fbClientId) return;
         var _ukUnit = allMarkers.find(function(m) { return m._uid === _ukUid; });
         if (_ukUnit) {
+          if ((!_ukData || !_ukData.reason || _ukData.reason === 'kia') && VEHICLE_GUN[_ukUnit._role]) GFX.wreckOf(_ukUnit);
           removeUnit(_ukUnit);
           if (!_ukData || !_ukData.reason || _ukData.reason === 'kia')
             showToast((_ukUnit._side === userSide ? "Our " : "Enemy ") + (ROLES[_ukUnit._role]?.label ?? _ukUnit._role) + " destroyed!", _ukUnit._side === userSide ? "#ef5350" : "#66bb6a");
@@ -7583,7 +7565,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-27-RTS4';
+const VERSION = '2026-11-28-GFX5';
   const GLOBAL_RESET_TS = 1787415591303; // force all sessions to reset on this push
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -10634,7 +10616,7 @@ function vehPenChance(target, hit, weaponKey) {
   return { eff, pen, chance: pen <= 0 ? 0 : Math.max(0, Math.min(1, 1 - (eff / pen - 0.82) / 0.36)) };
 }
 function describeVehicleHit(t, r) {
-  const where = `${r.part} ${r.face}${r.track ? ` (${t._role === 'apc' ? 'wheels' : 'tracks'})` : ''}`, nm = ROLES[t._role]?.label ?? t._role;
+  const where = `${r.part} ${r.face}${r.track ? ` (${t._role === 'apc' ? 'wheels' : 'tracks'})` : ''}`, nm = GFX.model(t._role, t._side)?.name ?? ROLES[t._role]?.label ?? t._role;
   if (r.catastrophic) return `${r.weapon} → ${nm} ${where}: PENETRATION · AMMO COOK-OFF — vehicle destroyed`;
   if (r.penetrated) return `${r.weapon} → ${nm} ${where} (${r.pen}/${r.eff} mm): PENETRATION · ${partLabel(t, r.comp)} ${SEV_LABEL[t._parts[r.comp]].toLowerCase()}${r.crew ? ` · ${r.crew} crew hit` : ''}${r.fire ? ' · FIRE' : ''}`;
   if (r.comp) return `${r.weapon} → ${nm} ${where}: no penetration (${r.pen}/${r.eff} mm) · ${partLabel(t, r.comp)} ${SEV_LABEL[t._parts[r.comp]].toLowerCase()}`;
@@ -10645,7 +10627,7 @@ function applyVehicleHit(target, res, logTo) {
   if (!res) return false;
   if (logTo && allMarkers.includes(logTo)) unitLog(logTo, res.text);
   unitLog(target, res.text);
-  if (res.catastrophic) { const d = damageUnit(target, target._count || 3); if (d) showToast(`${ROLES[target._role]?.label ?? 'Vehicle'} destroyed — ammunition cook-off`, '#ff7043'); return d; }
+  if (res.catastrophic) { target._cookoff = true; const d = damageUnit(target, target._count || 3); if (d) showToast(`${ROLES[target._role]?.label ?? 'Vehicle'} destroyed — ammunition cook-off`, '#ff7043'); return d; }
   if (res.crew) { if (damageUnit(target, res.crew)) return true; }
   if (res.comp && t_isMobilityKill(target, res)) showToast(`${ROLES[target._role]?.label ?? 'Vehicle'} immobilised (${partLabel(target, res.comp).toLowerCase()} destroyed)`, '#ff9800');
   if (allMarkers.includes(target)) { fbSyncAnyUnit(target); if (activePanel === target) renderPanel(); }
@@ -10689,6 +10671,7 @@ function processVehicleDamage(now) {
       } else if (now >= m._fire.cookAt) {
         m._fire = null; unitLog(m, 'Fire reached the ammunition — vehicle lost');
         if (m._side === userSide) showToast(`${ROLES[m._role]?.label} burned out`, '#ef5350');
+        m._cookoff = true;
         if (damageUnit(m, m._count || 3)) { _fbKillUnit(m); continue; }
       }
     }
@@ -11729,58 +11712,50 @@ function _fireToast(msg, col) {
 }
 
 // ═══ Vehicle hit geometry ═══════════════════════════════════════════════════════
-// Vehicle art is a 48-unit box (VEH_BOX_M metres, at least 34 px on screen), front = up.
-// A shot is tested against what the player sees: gun barrel, turret, hull, tracks.
-const VEH_GEOM = {
-  tank: { rects: [[11.2, 6.5, 36.8, 42.5]], body: [15.8, 32.2], tur: [24, 24.1, 6.3, 7.7], barrel: [23.1, -3, 24.9, 16.6] },
-  ifv:  { rects: [[12.4, 11, 35.6, 42], [16.2, 6.4, 31.8, 41.6]], body: [17.2, 30.8], tur: [24, 22, 5.5, 5.5], barrel: [23.4, 1.5, 24.6, 16.5] },
-  apc:  { rects: [[12, 10.5, 36, 39.6], [15, 6.6, 33, 43.4]], body: [15.4, 32.6], tur: [24, 20, 4.6, 4.6], barrel: [23.4, 3, 24.6, 15.4] },
-};
-// what sits under each part of the hull, front (0) to rear (1)
+// A shot is tested against what the player sees: the model's true-scale outline (GFX.model — metres,
+// hull centre origin, front = −y) at its drawn size and drawn position (units glide between steps).
 const HULL_ZONES = {
   tank: [[.22, { crew: 35, armor: 30, ammoRack: 15, running: 20 }], [.62, { ammoRack: 45, crew: 30, turretRing: 15, gun: 10 }],
          [.88, { engine: 65, transmission: 20, running: 15 }], [9, { transmission: 55, engine: 30, running: 15 }]],
   ifv:  [[.3, { engine: 40, transmission: 30, crew: 20, armor: 10 }], [.58, { crew: 35, ammoRack: 35, turretRing: 20, gun: 10 }], [9, { crew: 70, ammoRack: 15, running: 15 }]],
   apc:  [[.28, { crew: 60, armor: 25, transmission: 15 }], [.6, { crew: 50, ammoRack: 25, turretRing: 25 }], [9, { engine: 60, transmission: 30, running: 10 }]],
 };
-function _hullZone(role, u, face) {
-  const z = { ...(HULL_ZONES[role].find(([lim]) => u < lim)?.[1] ?? {}) };
+function _hullZone(M, u, face) {
+  const z = { ...((M.zones ?? HULL_ZONES[M.role]).find(([lim]) => u < lim)?.[1] ?? {}) };
   if (face !== 'front' && z.armor) { z.crew = (z.crew ?? 0) + z.armor; delete z.armor; }   // armour modules sit on the front
   return z;
 }
 function _pxPerMetre() { return 1 / (40075016.686 * Math.cos(map.getCenter().lat * Math.PI / 180) / (256 * Math.pow(2, map.getZoom()))); }
-function _vehUnitPx(t) {
-  const el = t.getElement()?.querySelector('.u-veh'), w = el?.offsetWidth;
-  return (w > 0 ? w : _pxPerMetre() * (VEH_BOX_M[t._role] ?? 9.5)) / 48;
-}
-// screen point → vehicle art coordinates (hull frame); hull drawn rotated clockwise by heading about the box centre
-function _toHull(p, c, hdg, u) {
-  const th = hdg * Math.PI / 180, dx = (p.x - c.x) / u, dy = (p.y - c.y) / u;
-  return [24 + dx * Math.cos(th) + dy * Math.sin(th), 24 - dx * Math.sin(th) + dy * Math.cos(th)];
+function _vehPxPerM(t, M) { const el = t.getElement()?.querySelector('.u-veh'), w = el?.offsetWidth; return w > 0 ? w / M.B : _pxPerMetre(); }
+function _vehScreenCentre(t) { return map.latLngToContainerPoint(GFX.visLL ? GFX.visLL(t) : t.getLatLng()); }   // where it is drawn (units glide between steps)
+// screen point → hull frame metres (hull drawn rotated clockwise by heading about the box centre)
+function _toHull(p, c, hdg, k) {
+  const th = hdg * Math.PI / 180, dx = (p.x - c.x) / k, dy = (p.y - c.y) / k;
+  return [dx * Math.cos(th) + dy * Math.sin(th), -dx * Math.sin(th) + dy * Math.cos(th)];
 }
 // Which part of vehicle t is under aimLL, for a shot from fromLL? → { part, face, obl, zone, barrel, track, label, range } | null
 function vehHitTest(t, aimLL, fromLL) {
-  const G = VEH_GEOM[t._role]; if (!G) return null;
-  const u = _vehUnitPx(t);
-  const c = map.latLngToContainerPoint(t.getLatLng()), a = map.latLngToContainerPoint(aimLL), s = map.latLngToContainerPoint(fromLL);
-  const hh = t._heading ?? 0, tt = t._turretHdg ?? hh, piv = _TURRET_PIV[t._role] ?? 24;
-  const A = _toHull(a, c, hh, u), S = _toHull(s, c, hh, u);
+  const M = GFX.model(t._role, t._side); if (!M) return null;
+  const G = M.geo, k = _vehPxPerM(t, M), c = _vehScreenCentre(t);
+  const a = map.latLngToContainerPoint(aimLL), s = map.latLngToContainerPoint(fromLL);
+  const hh = t._heading ?? 0, tt = t._turretHdg ?? hh, [px, py] = G.piv;
+  const A = _toHull(a, c, hh, k), S = _toHull(s, c, hh, k);
   const rr = (tt - hh) * Math.PI / 180;
-  const toT = P => { const dx = P[0] - 24, dy = P[1] - piv; return [24 + dx * Math.cos(rr) + dy * Math.sin(rr), piv - dx * Math.sin(rr) + dy * Math.cos(rr)]; };
+  const toT = P => { const dx = P[0] - px, dy = P[1] - py; return [px + dx * Math.cos(rr) + dy * Math.sin(rr), py - dx * Math.sin(rr) + dy * Math.cos(rr)]; };
   const At = toT(A), St = toT(S);
   const range = segMeters([fromLL.lat, fromLL.lng], markerPos(t));
   const [tcx, tcy, trx, tryy] = G.tur;
   const inTur = P => ((P[0] - tcx) / trx) ** 2 + ((P[1] - tcy) / tryy) ** 2 <= 1;
-  const pad = 1.0 / u, b = G.barrel;
+  const pad = 1.0 / k, b = G.barrel;
   if (!inTur(At) && At[0] >= b[0] - pad && At[0] <= b[2] + pad && At[1] >= b[1] - pad && At[1] <= b[3]) return { part: 'turret', face: 'front', obl: 0, barrel: true, label: 'GUN BARREL', range };
   const unit = (P, Q) => { const d = [Q[0] - P[0], Q[1] - P[1]], l = Math.hypot(d[0], d[1]) || 1; return [d[0] / l, d[1] / l]; };
   if (inTur(At)) {
     const d = unit(St, At);
     // where the shot line enters the turret outline
-    const px = (St[0] - tcx) / trx, py = (St[1] - tcy) / tryy, qx = d[0] / trx, qy = d[1] / tryy;
-    const qa = qx * qx + qy * qy, qb = 2 * (px * qx + py * qy), qc = px * px + py * py - 1, disc = qb * qb - 4 * qa * qc;
+    const qx0 = (St[0] - tcx) / trx, qy0 = (St[1] - tcy) / tryy, qx = d[0] / trx, qy = d[1] / tryy;
+    const qa = qx * qx + qy * qy, qb = 2 * (qx0 * qx + qy0 * qy), qc = qx0 * qx0 + qy0 * qy0 - 1, disc = qb * qb - 4 * qa * qc;
     let E = At;
-    if (disc >= 0 && qc > 0) { const k = (-qb - Math.sqrt(disc)) / (2 * qa); if (k > 0) E = [St[0] + k * d[0], St[1] + k * d[1]]; }
+    if (disc >= 0 && qc > 0) { const kk = (-qb - Math.sqrt(disc)) / (2 * qa); if (kk > 0) E = [St[0] + kk * d[0], St[1] + kk * d[1]]; }
     const ang = Math.abs(Math.atan2(E[0] - tcx, -(E[1] - tcy)) * 180 / Math.PI);
     const face = ang <= 40 ? 'front' : ang >= 140 ? 'rear' : 'side';
     const n = [(E[0] - tcx) / (trx * trx), (E[1] - tcy) / (tryy * tryy)], nl = Math.hypot(n[0], n[1]) || 1;
@@ -11802,15 +11777,14 @@ function vehHitTest(t, aimLL, fromLL) {
     else { face = 'side'; obl = Math.acos(Math.min(1, Math.abs(d[0]))) * 180 / Math.PI; }
   } else { const f = hitFacing(t, [fromLL.lat, fromLL.lng], 'hull'); face = f.face; obl = f.obl; }
   const uy = (A[1] - bx[1]) / (bx[3] - bx[1]), track = A[0] < G.body[0] || A[0] > G.body[1];
-  const tl = t._role === 'apc' ? 'WHEELS' : 'TRACKS';
-  return { part: 'hull', face, obl, zone: _hullZone(t._role, uy, face), track, label: (track ? tl + ' · ' : '') + 'HULL ' + face.toUpperCase(), range };
+  return { part: 'hull', face, obl, zone: _hullZone(M, uy, face), track, label: (track ? (M.tracked ? 'TRACKS' : 'WHEELS') + ' · ' : '') + 'HULL ' + face.toUpperCase(), range };
 }
 // The vehicle (own or visible enemy) under the crosshair, nearest to the shooter
 function _vehUnderCrosshair(shooter, ll) {
   let best = null;
   const now = Date.now(), fromLL = shooter.getLatLng();
   for (const t of allMarkers) {
-    if (t === shooter || !VEH_GEOM[t._role] || segMeters(markerPos(t), [ll.lat, ll.lng]) > 18) continue;
+    if (t === shooter || !VEHICLE_GUN[t._role] || segMeters(markerPos(t), [ll.lat, ll.lng]) > 30) continue;
     if (t._side !== userSide && !_adminAuthed && !((t._spottedUntil ?? 0) > now)) continue;     // never reveal a hidden enemy
     const h = vehHitTest(t, ll, fromLL);
     if (h && (!best || h.range < best.h.range)) best = { t, h };
@@ -11844,10 +11818,10 @@ function _vehUnderCrosshair(shooter, ll) {
       const gun = VEHICLE_GUN[m._role], wk = vehWeaponKey(m), W = WEAPON_PEN[wk];
       if (dist > gun.rangeM * 1.25) { cls = 'xh-far'; l2 = `${fmtDist(dist)} · out of range (${gun.rangeM} m)`; }
       const tg = _vehUnderCrosshair(m, ll);
-      if (tg && tg.t._side === m._side) { cls = 'xh-friend'; l1 = `FRIENDLY ${ROLES[tg.t._role]?.label ?? ''}`; }
+      if (tg && tg.t._side === m._side) { cls = 'xh-friend'; l1 = `FRIENDLY ${GFX.model(tg.t._role, tg.t._side)?.name ?? ''}`; }
       else if (tg) {
         cls = cls || 'xh-enemy';
-        l1 = `${ROLES[tg.t._role]?.label ?? 'Vehicle'} · ${tg.h.label}${tg.h.barrel ? '' : ` · ${Math.round(tg.h.obl)}°`}`;
+        l1 = `${GFX.model(tg.t._role, tg.t._side)?.name ?? 'Vehicle'} · ${tg.h.label}${tg.h.barrel ? '' : ` · ${Math.round(tg.h.obl)}°`}`;
         if (tg.h.barrel) l2 = `${W.label} · wrecks the main gun · ${fmtDist(dist)}`;
         else {
           const pc = vehPenChance(tg.t, tg.h, wk);
@@ -11867,7 +11841,7 @@ function _vehUnderCrosshair(shooter, ll) {
       const range = Math.max(unitRangeM(m), 400);
       if (dist > range * 1.6) { cls = 'xh-far'; l2 = `${fmtDist(dist)} · beyond effective range`; }
       const tg = _vehUnderCrosshair(m, ll);
-      if (tg && tg.t._side !== m._side) { cls = 'xh-enemy'; const pc = vehPenChance(tg.t, tg.h, 'rifle'); l1 = `${ROLES[tg.t._role]?.label} · ${tg.h.label}`; l2 = tg.h.barrel ? 'optics / barrel' : `small arms ${pc && pc.chance > .005 ? 'PEN ' + Math.round(pc.chance * 100) + '%' : 'will not penetrate'}`; }
+      if (tg && tg.t._side !== m._side) { cls = 'xh-enemy'; const pc = vehPenChance(tg.t, tg.h, 'rifle'); l1 = `${GFX.model(tg.t._role, tg.t._side)?.name} · ${tg.h.label}`; l2 = tg.h.barrel ? 'optics / barrel' : `small arms ${pc && pc.chance > .005 ? 'PEN ' + Math.round(pc.chance * 100) + '%' : 'will not penetrate'}`; }
     }
     xh.className = cls;
     rl.style.strokeDasharray = `${(Math.max(0, Math.min(1, frac)) * 75.4).toFixed(1)} 76`;
@@ -11879,6 +11853,1055 @@ function _vehUnderCrosshair(shooter, ll) {
   map.on('move zoom', update);
   setInterval(update, 120);
 }
+</script>
+<style>
+  /* ═══ GFX: true-scale sprites ═══ */
+  /* soldiers: 1.4 m frame (person + weapon), readable minimum when zoomed out */
+  #map { --fs: max(17px, calc(var(--ppm) * 1.4px)); }
+  .u-f { top: calc(50% + var(--sp) * var(--y) - var(--fs) / 2); height: var(--fs); }
+  .u-f > .fg { position: absolute; inset: 0; background-size: 400% 500%; background-repeat: no-repeat; background-position-x: 0%; pointer-events: auto; }
+  .fk-rifle { background-position-y: 0%; } .fk-mg { background-position-y: 25%; } .fk-rpg { background-position-y: 50%; }
+  .fk-op { background-position-y: 75%; } .fk-crew { background-position-y: 100%; }
+  .u-moving .fg { animation: fgWalk .62s steps(1) infinite; }
+  .u-moving .u-f:nth-child(2n) .fg { animation-delay: -.31s; }
+  .u-moving .u-f:nth-child(3n) .fg { animation-duration: .7s; }
+  @keyframes fgWalk { 0% { background-position-x: 33.3333%; } 50% { background-position-x: 66.6667%; } 100% { background-position-x: 33.3333%; } }
+  .u-prone .fg { animation: none !important; background-position-x: 100% !important; }
+  .u-prone .u-form { transform: rotate(var(--hd, 0deg)); filter: none; }
+  /* muzzle flashes while the unit is in a firefight */
+  .u-f::before { content: ''; position: absolute; left: 39%; top: -13%; width: 28%; height: 28%; border-radius: 50%; opacity: 0; pointer-events: none; z-index: 2;
+    background: radial-gradient(circle, #fffbe2 0 16%, #ffcd45 30%, rgba(255,150,30,.35) 52%, rgba(255,120,0,0) 70%); }
+  .u-firing .u-f::before { animation: mFlash 1.25s steps(1) infinite; }
+  .u-firing .u-f:nth-child(2n)::before { animation-duration: 1.6s; animation-delay: -.5s; }
+  .u-firing .u-f:nth-child(3n)::before { animation-duration: 1.05s; animation-delay: -.8s; }
+  @keyframes mFlash { 0% { opacity: 1; } 6% { opacity: 0; } 11% { opacity: .85; } 16% { opacity: 0; } 100% { opacity: 0; } }
+  /* soft ground shadow, sun from the north-west like the terrain */
+  .u-grp { filter: drop-shadow(calc(var(--ppm) * .28px + .8px) calc(var(--ppm) * .4px + 1px) calc(var(--ppm) * .12px + .6px) rgba(10,12,6,.5)); }
+  .soldier-marker.u-grp:hover { filter: drop-shadow(calc(var(--ppm) * .28px + .8px) calc(var(--ppm) * .4px + 1px) calc(var(--ppm) * .12px + .6px) rgba(10,12,6,.5)) drop-shadow(0 0 2.5px rgba(255,255,255,.9)); }
+  .eq-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  /* vehicles: square box of --B metres centred on the hull, at least 4 px per metre so a tank still reads when zoomed out */
+  .u-veh { --vp: max(var(--ppm), 4); width: calc(var(--vp) * var(--B) * 1px); aspect-ratio: 1; border-radius: 0; pointer-events: none; }
+  .soldier-marker.u-veh:hover { filter: none; }
+  .soldier-marker.u-veh:hover .v-hull { filter: brightness(1.18); }
+  .u-veh .v-art { position: absolute; inset: 0; filter: drop-shadow(calc(var(--vp) * .5px) calc(var(--vp) * .75px) calc(var(--vp) * .3px) rgba(8,10,4,.55)); }
+  .u-veh .veh-hdg { position: absolute; inset: 0; filter: none; }
+  .u-veh .v-hull, .u-veh .veh-gun, .u-veh .v-sel, .u-veh .v-ring { position: absolute; }
+  .u-veh .v-hull { display: block; pointer-events: auto; cursor: pointer; }
+  .u-veh .veh-gun { pointer-events: none; }
+  .u-veh .veh-gun > img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .u-veh .veh-gun > img:first-child { filter: drop-shadow(0 0 calc(var(--vp) * .22px) rgba(0,0,0,.6)); }
+  .u-veh .v-sel { display: none; border: 2px solid #00e676; border-radius: 22%; box-shadow: 0 0 10px rgba(0,230,118,.65), inset 0 0 6px rgba(0,230,118,.35); pointer-events: none; }
+  .u-veh.u-msel .v-sel { display: block; }
+  .soldier-marker.u-msel.u-veh { box-shadow: none; }
+  .u-veh .u-tag { bottom: auto; top: calc(50% - var(--hr) * var(--vp) * 1px - 17px); }
+  .u-veh.v-fire .veh-gun > img:first-child { animation: vRecoil .5s ease-out; }
+  @keyframes vRecoil { 0% { transform: translateY(0); } 10% { transform: translateY(calc(var(--vp) * .3px)); } 100% { transform: translateY(0); } }
+  .u-burning .veh-hdg { animation: none; }
+  .v-wreck, .cv-truck { cursor: default; }
+  .v-wreck .v-hull, .cv-truck .v-hull { pointer-events: none; cursor: default; }
+  .v-wreck .v-art { filter: drop-shadow(calc(var(--vp) * .3px) calc(var(--vp) * .45px) calc(var(--vp) * .3px) rgba(0,0,0,.45)); }
+  .cv-truck .veh-hdg { transition: transform .6s linear; }
+  .v-ring { border-radius: 50%; background: radial-gradient(circle, #050505 0 55%, #2a221a 70%, rgba(30,25,18,0) 72%); }
+  /* smooth movement between the 1 s simulation steps */
+  .leaflet-marker-icon.u-glide { transition: transform 1s linear; }
+  .leaflet-zoom-anim .leaflet-marker-icon.u-glide { transition: transform .25s cubic-bezier(0,0,.25,1); }
+  .gfx-nozoom .leaflet-marker-icon.u-glide { transition: none !important; }
+  #fx-canvas { position: absolute; left: 0; top: 0; z-index: 450; pointer-events: none; transition: opacity .12s; }
+  /* overlays never sit on top of the unit panel */
+  #sync-log { display: none; } body.admin-mode #sync-log { display: block; }
+  body.panel-open #cas-box { left: 284px; }
+
+</style>
+<script>
+// ═══════════════════════════════════════════════════════════════════════════════
+// GFX — true-scale unit graphics, drawn procedurally once at load:
+//   vehicles   RU: T-72B3 · BMP-2 · BTR-82A      UA: T-64BV · M2A2 ODS Bradley · BTR-4E
+//              hull + turret sprites (camouflage, ERA, hatches, grilles, stowage, markings, wear)
+//   soldiers   per side uniform / kit, four poses (stand, two walk frames, prone)
+//   equipment  2B14 mortar, D-30 howitzer, ammo crates, Ural / KrAZ supply trucks
+// All sizes are real dimensions in metres; the map scales them with --ppm.
+// ═══════════════════════════════════════════════════════════════════════════════
+const GFX = (() => {
+const S = 40;                                    // sprite resolution: pixels per metre
+function blobUrl(c) { const d = atob(c.toDataURL('image/png').split(',')[1]), u = new Uint8Array(d.length); for (let i = 0; i < d.length; i++) u[i] = d.charCodeAt(i); return URL.createObjectURL(new Blob([u], { type: 'image/png' })); }
+
+const rngOf = seed => { let h = (Math.imul(seed | 0, 2654435761) >>> 0) || 1; return () => { h ^= h << 13; h ^= h >>> 17; h ^= h << 5; h >>>= 0; return h / 4294967296; }; };
+function noise2(seed) {
+  const r = rngOf(seed), g = new Float32Array(4096); for (let i = 0; i < 4096; i++) g[i] = r();
+  const at = (i, j) => g[((j & 63) << 6) | (i & 63)];
+  return (x, y) => {
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+    const a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx, b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+    return a + (b - a) * sy;
+  };
+}
+const hexRgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const rgba = (c, k = 1, a = 1) => `rgba(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0},${a})`;
+function mkCv(wM, hM, s = S) {
+  const c = document.createElement('canvas'); c.width = Math.ceil(wM * s); c.height = Math.ceil(hM * s);
+  const g = c.getContext('2d'); g.setTransform(s, 0, 0, s, c.width / 2, c.height / 2); g.lineJoin = 'round'; g.lineCap = 'round';
+  return [c, g];
+}
+
+// ── paint schemes (camouflage textures, anchored per sprite) ──
+const SCHEMES = {
+  ru_green:  { kind: 'mottle',  cols: ['#4a5430'], vary: .28, scale: .8, grain: .06 },                           // 4BO protective green
+  ua_3tone:  { kind: 'blobs',   cols: ['#4e5a2f', '#6b5737', '#2c3122', '#9a8f62'], t: [.36, .66, .74], scale: 1.05, grain: .05 },
+  ua_mm14:   { kind: 'digital', cols: ['#9d9570', '#727250', '#585b3a', '#6a573f'], t: [.4, .62, .71], block: .085, scale: .5, grain: .035 },
+  nato_grn:  { kind: 'mottle',  cols: ['#495337'], vary: .16, scale: 1.2, grain: .05 },
+  // uniforms (finer)
+  u_mm14:    { kind: 'digital', cols: ['#8f8b66', '#5e633f', '#3f4a2d', '#6c5639'], t: [.42, .6, .72], block: .03, scale: .16, grain: .03 },
+  u_emr:     { kind: 'digital', cols: ['#8a8c62', '#55633a', '#5a4935', '#2a2a22'], t: [.4, .62, .76], block: .028, scale: .14, grain: .03 },
+};
+const _tex = {};
+function camoTex(sc, s, sizeM, seed) {
+  const n = Math.round(sizeM * s), c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d'), img = g.createImageData(n, n), d = img.data;
+  const n1 = noise2(seed), n2 = noise2(seed + 7), n3 = noise2(seed + 13), cols = sc.cols.map(hexRgb), r = rngOf(seed + 99);
+  const blk = sc.kind === 'digital' ? Math.max(1, Math.round(sc.block * s)) : 1, f = sc.scale;
+  let lastKey = -1, ci = 0, shade = 0;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const bx = (x / blk) | 0, by = (y / blk) | 0, key = by * 100000 + bx;
+    if (key !== lastKey || sc.kind !== 'digital') {
+      lastKey = key;
+      const mx = bx * blk / s / f, my = by * blk / s / f;
+      const v1 = n1(mx, my) * .62 + n2(mx * 2.3, my * 2.3) * .38;
+      if (sc.kind === 'mottle') { ci = 0; shade = (v1 - .5) * sc.vary + (n3(mx * .35, my * .35) - .5) * .12; }
+      else { ci = v1 < sc.t[0] ? 1 : v1 > sc.t[1] ? 2 : 0; if (cols[3] && n3(mx * 1.3 + 9, my * 1.3) > sc.t[2]) ci = 3; shade = 0; }
+    }
+    const col = cols[ci], k = 1 + shade + (r() - .5) * sc.grain, i = (y * n + x) * 4;
+    d[i] = col[0] * k; d[i + 1] = col[1] * k; d[i + 2] = col[2] * k; d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0); return c;
+}
+function pat(g, name, s = S) {
+  const key = name + '@' + s;
+  if (!_tex[key]) _tex[key] = camoTex(SCHEMES[name], s, name.startsWith('u_') ? 2 : 8.5, name.length * 977 + name.charCodeAt(0) * 31);
+  const p = g.createPattern(_tex[key], 'repeat'); p.setTransform(new DOMMatrix([1 / s, 0, 0, 1 / s, 0, 0])); return p;
+}
+
+// ── drawing primitives (all in metres) ──
+const P = (g, pts) => { g.beginPath(); g.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]); g.closePath(); };
+const R = (g, x, y, w, h, r = 0) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
+const C = (g, x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); };
+// a painted plate: fill, inner shading toward the edges (ambient occlusion), lit rim, dark outline
+function panel(g, path, fill, o = {}) {
+  path(); g.fillStyle = fill; g.fill();
+  if (o.tint) { path(); g.fillStyle = o.tint; g.fill(); }
+  g.save(); path(); g.clip();
+  const ao = o.ao ?? .1;
+  if (ao) for (const [w, a] of [[ao * 2.6, .08], [ao * 1.5, .11], [ao * .7, .15]]) { path(); g.lineWidth = w; g.strokeStyle = `rgba(0,0,0,${a * (o.aoK ?? 1)})`; g.stroke(); }
+  if (o.dome) { const [cx, cy, rx, ry] = o.dome; g.save(); g.translate(cx, cy); g.scale(rx, ry);
+    const gr = g.createRadialGradient(-.12, -.1, 0, 0, 0, 1.05); gr.addColorStop(0, 'rgba(255,253,230,.2)'); gr.addColorStop(.45, 'rgba(255,253,230,.04)'); gr.addColorStop(.75, 'rgba(0,0,0,.1)'); gr.addColorStop(1, 'rgba(0,0,0,.42)');
+    g.fillStyle = gr; g.fillRect(-1.2, -1.2, 2.4, 2.4); g.restore(); }
+  if (o.hl !== false) { path(); g.lineWidth = .05; g.strokeStyle = 'rgba(255,252,225,.13)'; g.stroke(); }
+  g.restore();
+  path(); g.lineWidth = o.lw ?? .028; g.strokeStyle = o.line ?? 'rgba(10,12,6,.85)'; g.stroke();
+}
+function hatch(g, x, y, r, fill) {
+  C(g, x, y, r + .045); g.fillStyle = 'rgba(0,0,0,.35)'; g.fill();
+  panel(g, () => C(g, x, y, r), fill, { ao: .05, dome: [x, y, r, r] });
+  C(g, x, y, r * .7); g.lineWidth = .02; g.strokeStyle = 'rgba(0,0,0,.28)'; g.stroke();
+  g.fillStyle = 'rgba(18,18,14,.85)'; g.fillRect(x - r * .45, y + r * .78, r * .9, r * .2);      // hinge
+  g.lineWidth = .035; g.strokeStyle = 'rgba(14,14,10,.9)'; g.beginPath(); g.moveTo(x - r * .32, y - r * .42); g.lineTo(x + r * .32, y - r * .42); g.stroke(); // handle
+  g.lineWidth = .02; g.strokeStyle = 'rgba(255,250,220,.25)'; g.beginPath(); g.arc(x, y, r * .92, Math.PI * 1.1, Math.PI * 1.6); g.stroke();
+}
+function peri(g, x, y, w, h, rot = 0) {         // periscope / vision block
+  g.save(); g.translate(x, y); g.rotate(rot);
+  R(g, -w / 2 - .02, -h / 2 - .02, w + .04, h + .04, .015); g.fillStyle = 'rgba(25,26,20,.9)'; g.fill();
+  const gr = g.createLinearGradient(-w / 2, 0, w / 2, 0); gr.addColorStop(0, '#0c1416'); gr.addColorStop(.45, '#3d5a66'); gr.addColorStop(.55, '#6f8f99'); gr.addColorStop(1, '#0c1416');
+  R(g, -w / 2, -h / 2, w, h, .01); g.fillStyle = gr; g.fill();
+  g.restore();
+}
+function grille(g, x, y, w, h, n, vertical = false, k = 1) {
+  R(g, x, y, w, h, .03); g.fillStyle = 'rgba(20,21,16,.92)'; g.fill();
+  for (let i = 0; i < n; i++) {
+    const t = (i + .5) / n;
+    g.lineWidth = (vertical ? w : h) / n * .55;
+    g.strokeStyle = `rgba(95,96,78,${.55 * k})`; g.beginPath();
+    if (vertical) { g.moveTo(x + w * t, y + .03); g.lineTo(x + w * t, y + h - .03); } else { g.moveTo(x + .03, y + h * t); g.lineTo(x + w - .03, y + h * t); }
+    g.stroke();
+  }
+  R(g, x, y, w, h, .03); g.lineWidth = .03; g.strokeStyle = 'rgba(8,8,5,.9)'; g.stroke();
+}
+function mesh(g, x, y, w, h, step = .06) {
+  R(g, x, y, w, h, .02); g.fillStyle = 'rgba(16,17,13,.9)'; g.fill();
+  g.save(); R(g, x, y, w, h, .02); g.clip(); g.lineWidth = .012; g.strokeStyle = 'rgba(110,112,92,.55)';
+  for (let t = -h; t < w; t += step) { g.beginPath(); g.moveTo(x + t, y); g.lineTo(x + t + h, y + h); g.stroke(); g.beginPath(); g.moveTo(x + t + h, y); g.lineTo(x + t, y + h); g.stroke(); }
+  g.restore(); R(g, x, y, w, h, .02); g.lineWidth = .03; g.strokeStyle = 'rgba(8,8,5,.9)'; g.stroke();
+}
+function bolts(g, pts, r = .025) { for (const [x, y] of pts) { C(g, x, y, r); g.fillStyle = 'rgba(25,25,18,.75)'; g.fill(); C(g, x - r * .3, y - r * .3, r * .45); g.fillStyle = 'rgba(255,250,220,.22)'; g.fill(); } }
+// cylinder lit from above: bright crest, dark flanks (looks right at any rotation)
+function tube(g, x0, y0, x1, y1, d0, base, d1 = d0, o = {}) {
+  const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+  const path = () => P(g, [[x0 + nx * d0 / 2, y0 + ny * d0 / 2], [x1 + nx * d1 / 2, y1 + ny * d1 / 2], [x1 - nx * d1 / 2, y1 - ny * d1 / 2], [x0 - nx * d0 / 2, y0 - ny * d0 / 2]]);
+  path(); g.fillStyle = base; g.fill();
+  const dm = Math.max(d0, d1) / 2, gr = g.createLinearGradient(x0 + nx * dm, y0 + ny * dm, x0 - nx * dm, y0 - ny * dm);
+  gr.addColorStop(0, 'rgba(0,0,0,.55)'); gr.addColorStop(.3, 'rgba(255,255,235,.06)'); gr.addColorStop(.46, 'rgba(255,255,235,.22)'); gr.addColorStop(.62, 'rgba(0,0,0,.05)'); gr.addColorStop(1, 'rgba(0,0,0,.62)');
+  path(); g.fillStyle = gr; g.fill();
+  if (o.cap !== false) { g.beginPath(); g.moveTo(x1 + nx * d1 / 2, y1 + ny * d1 / 2); g.lineTo(x1 - nx * d1 / 2, y1 - ny * d1 / 2); g.lineWidth = .025; g.strokeStyle = 'rgba(0,0,0,.6)'; g.stroke(); }
+  path(); g.lineWidth = .018; g.strokeStyle = 'rgba(8,8,5,.75)'; g.stroke();
+}
+function gun(g, x, yBreech, yMuzzle, d0, d1, base, o = {}) {        // barrel along −y; optional fume extractor, sleeve bands, muzzle brake
+  tube(g, x, yBreech, x, yMuzzle, d0, base, d1);
+  if (o.bands) for (let y = yBreech - o.bands; y > yMuzzle + .3; y -= o.bands) { g.beginPath(); g.moveTo(x - d0 / 2, y); g.lineTo(x + d0 / 2, y); g.lineWidth = .02; g.strokeStyle = 'rgba(0,0,0,.45)'; g.stroke(); }
+  if (o.fume) tube(g, x, o.fume[0], x, o.fume[1], o.fume[2], base, o.fume[2]);
+  if (o.brake) { tube(g, x, yMuzzle + o.brake[0], x, yMuzzle, o.brake[1], '#2b2c26', o.brake[1]); for (let k = 1; k <= 2; k++) { g.fillStyle = 'rgba(0,0,0,.7)'; g.fillRect(x - o.brake[1] / 2, yMuzzle + o.brake[0] * k / 3 - .02, o.brake[1], .04); } }
+  if (o.perf) for (let i = 0; i < 6; i++) { C(g, x, yMuzzle + .04 + i * .045, .011); g.fillStyle = 'rgba(0,0,0,.8)'; g.fill(); }
+  C(g, x, yMuzzle, d1 * .32); g.fillStyle = 'rgba(0,0,0,.8)'; g.fill();
+}
+function drum(g, cx, cy, len, dia, base) {                        // fuel drum lying across (axis = x)
+  tube(g, cx - len / 2, cy, cx + len / 2, cy, dia, base, dia, { cap: false });
+  for (const f of [-.3, .3]) { g.beginPath(); g.moveTo(cx + f * len, cy - dia / 2); g.lineTo(cx + f * len, cy + dia / 2); g.lineWidth = .025; g.strokeStyle = 'rgba(0,0,0,.4)'; g.stroke(); }
+  g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(cx - len / 2 - .02, cy - dia / 2, .03, dia); g.fillRect(cx + len / 2 - .01, cy - dia / 2, .03, dia);
+}
+function box(g, x, y, w, h, fill, o = {}) {                        // stowage box with lid seam and latches
+  panel(g, () => R(g, x, y, w, h, .03), fill, { ao: .05, tint: o.tint });
+  g.lineWidth = .015; g.strokeStyle = 'rgba(0,0,0,.35)'; g.beginPath();
+  if (w > h) { g.moveTo(x + .05, y + h * .5); g.lineTo(x + w - .05, y + h * .5); } else { g.moveTo(x + w * .5, y + .05); g.lineTo(x + w * .5, y + h - .05); }
+  g.stroke();
+  const n = Math.max(2, Math.round((w > h ? w : h) / .45));
+  for (let i = 0; i < n; i++) { const t = (i + .5) / n; g.fillStyle = 'rgba(20,20,15,.75)'; if (w > h) g.fillRect(x + w * t - .02, y + h - .05, .04, .05); else g.fillRect(x + w - .05, y + h * t - .02, .05, .04); }
+}
+function belt(g, cx, y0, w, len, linkM = .16) {                   // track belt seen from above
+  R(g, cx - w / 2, y0, w, len, .06); g.fillStyle = '#26251f'; g.fill();
+  g.save(); R(g, cx - w / 2, y0, w, len, .06); g.clip();
+  for (let y = y0 + .02; y < y0 + len; y += linkM) {
+    g.fillStyle = '#3c3a32'; g.fillRect(cx - w / 2 + .02, y, w - .04, linkM * .55);
+    g.fillStyle = 'rgba(160,150,120,.12)'; g.fillRect(cx - w * .32, y + linkM * .1, w * .64, linkM * .14);
+    g.fillStyle = 'rgba(0,0,0,.4)'; g.fillRect(cx - .03, y, .06, linkM * .55);                 // guide horn gap
+  }
+  g.fillStyle = 'rgba(92,74,48,.28)'; g.fillRect(cx - w / 2, y0, w, len);                         // mud
+  g.restore();
+}
+function tyre(g, cx, cy, w, l) {                                    // wheel seen from above: tread
+  R(g, cx - w / 2, cy - l / 2, w, l, w * .45); g.fillStyle = '#1e1e1b'; g.fill();
+  g.save(); R(g, cx - w / 2, cy - l / 2, w, l, w * .45); g.clip(); g.lineWidth = .035; g.strokeStyle = '#3a3933';
+  for (let y = cy - l / 2; y < cy + l / 2; y += .09) { g.beginPath(); g.moveTo(cx - w / 2, y); g.lineTo(cx, y + .05); g.lineTo(cx + w / 2, y); g.stroke(); }
+  g.fillStyle = 'rgba(95,78,50,.3)'; g.fillRect(cx - w / 2, cy - l / 2, w, l); g.restore();
+}
+function rope(g, pts) {                                             // steel tow cable
+  g.lineWidth = .045; g.strokeStyle = '#2b2a24'; g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke();
+  g.lineWidth = .016; g.strokeStyle = 'rgba(190,180,150,.35)'; g.setLineDash([.04, .05]); g.stroke(); g.setLineDash([]);
+  for (const [x, y] of [pts[0], pts[pts.length - 1]]) { C(g, x, y, .05); g.lineWidth = .02; g.strokeStyle = '#2b2a24'; g.stroke(); }
+}
+function light(g, x, y, r = .07) { C(g, x, y, r + .02); g.fillStyle = '#1b1c17'; g.fill(); const gr = g.createRadialGradient(x - r * .3, y - r * .3, 0, x, y, r); gr.addColorStop(0, '#e9eef0'); gr.addColorStop(.5, '#8a989c'); gr.addColorStop(1, '#2a3134'); C(g, x, y, r); g.fillStyle = gr; g.fill(); }
+function dot(g, x, y, r, col = '#1c1d17') { C(g, x, y, r); g.fillStyle = col; g.fill(); }
+function era(g, x, y, w, h, base) { panel(g, () => R(g, x, y, w, h, .015), base, { ao: .025, lw: .02, tint: 'rgba(255,250,220,.05)' }); bolts(g, [[x + .04, y + .04], [x + w - .04, y + h - .04]], .014); }
+function eraGrid(g, x0, y0, cols, rows, bw, bh, gap, base) { for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) era(g, x0 + c * (bw + gap), y0 + r * (bh + gap), bw, bh, base); }
+// UA: white cross · RU: white Z / V (worn stencils)
+function cross(g, x, y, s, rot = 0) { g.save(); g.translate(x, y); g.rotate(rot); g.fillStyle = 'rgba(236,236,228,.88)'; g.fillRect(-s / 2, -s * .09, s, s * .18); g.fillRect(-s * .09, -s / 2, s * .18, s); g.restore(); }
+function letter(g, x, y, s, ch, rot = 0) { g.save(); g.translate(x, y); g.rotate(rot); g.font = `900 ${s}px Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(236,236,228,.86)'; g.fillText(ch, 0, 0); g.restore(); }
+function mark(g, side, x, y, s, rot = 0) { if (side === 'blue') cross(g, x, y, s, rot); else letter(g, x, y, s, 'Z', rot); }
+// dust / mud / scuffs, only over what is already painted
+function weather(g, wM, hM, seed, o = {}) {
+  const r = rngOf(seed);
+  g.save(); g.globalCompositeOperation = 'source-atop';
+  for (let i = 0; i < (o.n ?? 26); i++) {                           // dust settling on the outer edges and low spots
+    const side = r() < .5 ? -1 : 1, edge = r() < .7;
+    const x = edge ? side * (wM / 2 - r() * .45) : (r() - .5) * wM, y = (r() - .5) * hM, rad = .25 + r() * .7;
+    const gr = g.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, `rgba(138,121,86,${.12 + r() * .14})`); gr.addColorStop(1, 'rgba(138,121,86,0)');
+    g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+  }
+  for (let i = 0; i < (o.scuffs ?? 70); i++) {                       // paint chips and scratches
+    const x = (r() - .5) * wM, y = (r() - .5) * hM, l = .03 + r() * .14, a = r() * Math.PI;
+    g.strokeStyle = r() < .55 ? 'rgba(255,248,220,.13)' : 'rgba(25,22,15,.22)'; g.lineWidth = .012 + r() * .015;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+  }
+  for (let i = 0; i < (o.streaks ?? Math.round((o.n ?? 26) * .8)); i++) {   // grime streaks and oil stains
+    const x = (r() - .5) * wM, y = (r() - .5) * hM, l = .15 + r() * .5;
+    g.strokeStyle = `rgba(30,26,18,${.06 + r() * .08})`; g.lineWidth = .03 + r() * .05; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - .5) * .06, y + l); g.stroke();
+    if (r() < .25) { const rad = .08 + r() * .2, gr = g.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, 'rgba(22,20,14,.22)'); gr.addColorStop(1, 'rgba(22,20,14,0)'); g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); }
+  }
+  if (o.rust) for (let i = 0; i < o.rust; i++) { const x = (r() - .5) * wM, y = (r() - .5) * hM; C(g, x, y, .02 + r() * .05); g.fillStyle = 'rgba(92,52,28,.3)'; g.fill(); }
+  g.restore();
+}
+function soot(g, x, y, rx, ry, a = .6) { g.save(); g.globalCompositeOperation = 'source-atop'; g.translate(x, y); g.scale(rx, ry); const gr = g.createRadialGradient(0, 0, 0, 0, 0, 1); gr.addColorStop(0, `rgba(10,10,8,${a})`); gr.addColorStop(1, 'rgba(10,10,8,0)'); g.fillStyle = gr; g.fillRect(-1, -1, 2, 2); g.restore(); }
+// per-pixel grain over the finished sprite
+function grain(c, amt = 9, seed = 1) {
+  const g = c.getContext('2d'), im = g.getImageData(0, 0, c.width, c.height), d = im.data, r = rngOf(seed);
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { const k = (r() - .5) * amt; d[i] += k; d[i + 1] += k; d[i + 2] += k; }
+  g.putImageData(im, 0, 0);
+}
+// burnt-out version of a sprite: soot black with rust where the paint burned off
+function burnt(src, seed) {
+  const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+  const g = c.getContext('2d'); g.drawImage(src, 0, 0);
+  const im = g.getImageData(0, 0, c.width, c.height), d = im.data, n = noise2(seed), w = c.width;
+  for (let i = 0; i < d.length; i += 4) {
+    if (!d[i + 3]) continue;
+    const p = i / 4, x = p % w, y = (p / w) | 0, v = n(x / 22, y / 22), lum = (d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11) / 255;
+    let col;
+    if (v > .62) col = [96 + lum * 60, 52 + lum * 30, 30 + lum * 14];                  // rust
+    else if (v > .5) col = [60 + lum * 50, 56 + lum * 44, 50 + lum * 40];               // ash grey
+    else col = [16 + lum * 42, 15 + lum * 38, 14 + lum * 34];                           // soot
+    d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2];
+  }
+  g.putImageData(im, 0, 0); return c;
+}
+
+// ═══ vehicle models ═══
+// geo (hull frame, metres, origin = hull centre, front = −y): rects, body (inner x between tracks/wheels),
+// piv (turret ring centre), tur (turret outline ellipse cx,cy,rx,ry), barrel rect, zones (front→rear)
+const MODELS = {
+  tank: {
+    red:  { name: 'T-72B3 obr. 2016', gun: '125 mm 2A46M-5 · 7.62 mm PKT · 12.7 mm NSVT', desc: 'Composite armour + Kontakt-5 ERA', L: 6.95, W: 3.59, B: 12.9, hy: 3.78, R: 6.0, paint: 'ru_green', tracked: true, trackW: .58, gauge: 2.79,
+            exhaust: [[-1.74, 1.55, -1, .25]], geo: { rects: [[-1.795, -3.47, 1.795, 3.42], [-1.1, 3.2, 1.1, 3.8]], body: [-1.18, 1.18], piv: [0, -.48], tur: [0, -.46, 1.3, 1.24], barrel: [-.11, -6.18, .11, -1.7] } },
+    blue: { name: 'T-64BV', gun: '125 mm 2A46-1 · 7.62 mm PKT · 12.7 mm NSVT', desc: 'Composite armour + Kontakt-1 ERA', L: 6.54, W: 3.42, B: 12.5, hy: 3.55, R: 5.85, paint: 'ua_3tone', tracked: true, trackW: .54, gauge: 2.72,
+            exhaust: [[-.55, 3.3, 0, 1], [.55, 3.3, 0, 1]], geo: { rects: [[-1.71, -3.27, 1.71, 3.27], [-1.05, 3.0, 1.05, 3.56]], body: [-1.13, 1.13], piv: [0, -.42], tur: [0, -.38, 1.24, 1.2], barrel: [-.11, -5.96, .11, -1.62] } },
+  },
+  ifv: {
+    red:  { name: 'BMP-2', gun: '30 mm 2A42 · 7.62 mm PKT · 9M113 Konkurs ATGM', desc: 'Welded steel hull', L: 6.735, W: 3.15, B: 7.9, hy: 3.45, R: 3.4, paint: 'ru_green', tracked: true, trackW: .29, gauge: 2.55,
+            exhaust: [[1.36, -1.7, 1, .1]], geo: { rects: [[-1.575, -2.6, 1.575, 3.37], [-1.2, -3.37, 1.2, -2.4]], body: [-1.28, 1.28], piv: [0, -.32], tur: [0, -.28, .98, 1.08], barrel: [-.06, -3.62, .06, -1.25] } },
+    blue: { name: 'M2A2 ODS Bradley', gun: '25 mm M242 Bushmaster · 7.62 mm M240C · TOW-2 ATGM', desc: 'Aluminium hull + steel appliqué', L: 6.55, W: 3.61, B: 7.9, hy: 3.4, R: 3.35, paint: 'nato_grn', tracked: true, trackW: .53, gauge: 2.75,
+            exhaust: [[1.62, -2.05, 1, -.2]], geo: { rects: [[-1.805, -3.275, 1.805, 3.275]], body: [-1.46, 1.46], piv: [.28, -.05], tur: [.12, 0, 1.38, 1.15], barrel: [.22, -3.2, .34, -1.12] } },
+  },
+  apc: {
+    red:  { name: 'BTR-82A', gun: '30 mm 2A72 · 7.62 mm PKTM', desc: 'Welded steel hull, 8×8', L: 7.65, W: 2.9, B: 8.5, hy: 3.95, R: 3.1, paint: 'ru_green', tracked: false, trackW: .33, gauge: 2.41,
+            exhaust: [[-1.12, 3.62, -.2, 1], [1.12, 3.62, .2, 1]], geo: { rects: [[-1.45, -2.8, 1.45, 3.825], [-.95, -3.825, .95, -2.6]], body: [-1.14, 1.14], piv: [0, -1.05], tur: [0, -1.02, .74, .76], barrel: [-.06, -3.95, .06, -1.72] } },
+    blue: { name: 'BTR-4E', gun: '30 mm ZTM-1 · 30 mm KBA-117 AGL · Barrier ATGM', desc: 'Steel hull + appliqué, 8×8', L: 7.76, W: 2.94, B: 8.6, hy: 4.0, R: 3.25, paint: 'ua_mm14', tracked: false, trackW: .4, gauge: 2.42,
+            exhaust: [[1.45, -.85, 1, 0]], geo: { rects: [[-1.47, -3.6, 1.47, 3.88], [-1.2, -3.88, 1.2, -3.5]], body: [-1.18, 1.18], piv: [0, .22], tur: [0, .24, .86, .82], barrel: [-.06, -2.88, .06, -.62] },
+            zones: [[.22, { crew: 60, armor: 25, transmission: 15 }], [.46, { engine: 60, transmission: 30, running: 10 }], [9, { crew: 55, ammoRack: 25, turretRing: 20 }]] },
+  },
+};
+for (const role in MODELS) for (const side in MODELS[role]) Object.assign(MODELS[role][side], { role, side });
+
+const PAINT_BASE = { ru_green: '#4a5430', ua_3tone: '#4e5a2f', ua_mm14: '#8c8664', nato_grn: '#495337' };
+const DARK = '#1f201a', STEEL = '#3a3b33', RUBBER = '#22231e';
+
+// ── T-72B3 ──
+function hullT72(g, M, pt, side) {
+  for (const sx of [-1, 1]) belt(g, sx * 1.5, -3.44, .58, 6.88, .137);
+  const ub = 1.18;
+  for (const sx of [-1, 1]) {
+    panel(g, () => P(g, [[sx * ub, -3.2], [sx * 1.79, -3.14], [sx * 1.79, 3.2], [sx * ub, 3.24]]), pt, { ao: .06 });
+    g.fillStyle = RUBBER; g.fillRect(sx > 0 ? 1.7 : -1.79, -2.95, .09, 5.9);                                       // rubber side skirts
+    for (let y = -2.9; y < 2.9; y += .74) { g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(sx > 0 ? 1.7 : -1.79, y, .09, .025); }
+    panel(g, () => P(g, [[sx * ub, -3.2], [sx * 1.79, -3.14], [sx * 1.74, -3.42], [sx * (ub + .05), -3.44]]), pt, { ao: .04, tint: 'rgba(0,0,0,.12)' });   // front mud flaps
+  }
+  const hull = () => P(g, [[-ub, -2.92], [-.98, -3.47], [.98, -3.47], [ub, -2.92], [ub, 3.3], [-ub, 3.3]]);
+  panel(g, hull, pt, { ao: .14 });
+  // glacis: Kontakt-5 panels
+  for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) era(g, -.96 + c * .485, -3.42 + r * .5, .46, .46, pt);
+  g.lineWidth = .06; g.strokeStyle = 'rgba(20,22,12,.8)'; g.beginPath(); g.moveTo(-1.05, -2.36); g.lineTo(0, -2.22); g.lineTo(1.05, -2.36); g.stroke();   // splash guard
+  g.lineWidth = .02; g.strokeStyle = 'rgba(255,250,220,.2)'; g.beginPath(); g.moveTo(-1.05, -2.40); g.lineTo(0, -2.26); g.lineTo(1.05, -2.40); g.stroke();
+  peri(g, 0, -2.42, .3, .07); hatch(g, 0, -2.02, .27, pt);                                                     // driver
+  light(g, -1.5, -2.95); light(g, -1.32, -2.98, .055); light(g, 1.5, -2.95);
+  // turret ring recess
+  const gr = g.createRadialGradient(0, -.48, 1.0, 0, -.48, 1.35); gr.addColorStop(0, 'rgba(0,0,0,.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(-1.4, -1.85, 2.8, 2.8);
+  // engine deck
+  panel(g, () => R(g, -.98, .98, 1.96, 1.16, .04), pt, { ao: .06 });
+  bolts(g, [[-.9, 1.06], [.9, 1.06], [-.9, 2.06], [.9, 2.06], [0, 1.06], [0, 2.06]]);
+  mesh(g, -1.06, 2.24, .98, .92); mesh(g, .08, 2.24, .98, .92);
+  grille(g, -1.06, .3, .3, .55, 6, false, .8);
+  // right fender: external fuel tanks; left: stowage boxes; exhaust louvre (left, rear)
+  for (let i = 0; i < 3; i++) { box(g, 1.24, -1.95 + i * .98, .5, .9, pt); C(g, 1.49, -1.72 + i * .98, .07); g.fillStyle = DARK; g.fill(); }
+  box(g, -1.74, -2.7, .5, 1.05, pt); box(g, -1.74, -1.45, .5, .85, pt); box(g, -1.74, -.4, .5, .9, pt);
+  grille(g, -1.72, 1.2, .44, .66, 5, true); soot(g, -1.55, 1.55, .55, .55, .55);
+  rope(g, [[-1.12, .9], [-1.14, 2.0], [-1.12, 3.15]]); rope(g, [[1.12, .9], [1.14, 2.0], [1.12, 3.15]]);
+  drum(g, -.6, 3.52, .86, .56, pt); drum(g, .6, 3.52, .86, .56, pt);
+  mark(g, side, 0, 1.56, .62);
+  weather(g, 3.6, 7.0, 11, { n: 30, scuffs: 90 });
+}
+function turT72(g, M, pt, side) {
+  gun(g, 0, -1.1, -5.7, .2, .17, PAINT_BASE[M.paint], { bands: .85, fume: [-2.45, -3.05, .3] });
+  C(g, 0, -5.62, .05); g.fillStyle = '#1b1c17'; g.fill();                                                    // muzzle reference
+  const body = () => { g.beginPath(); g.moveTo(-.3, -1.16); g.bezierCurveTo(-.92, -1.16, -1.27, -.84, -1.3, -.25); g.bezierCurveTo(-1.33, .46, -1.04, 1.04, -.45, 1.17); g.lineTo(.45, 1.17); g.bezierCurveTo(1.04, 1.04, 1.33, .46, 1.3, -.25); g.bezierCurveTo(1.27, -.84, .92, -1.16, .3, -1.16); g.closePath(); };
+  panel(g, body, pt, { ao: .22, dome: [0, 0, 1.32, 1.2] });
+  for (const sx of [-1, 1]) {                                                                                // Kontakt-5 brow
+    panel(g, () => P(g, [[sx * .32, -1.2], [sx * 1.22, -.9], [sx * 1.36, -.3], [sx * .5, -.6]]), pt, { ao: .05, tint: 'rgba(255,250,220,.06)' });
+    g.lineWidth = .018; g.strokeStyle = 'rgba(0,0,0,.4)'; for (const t of [.33, .66]) { g.beginPath(); g.moveTo(sx * (.32 + .9 * t), -1.2 + .3 * t); g.lineTo(sx * (.5 + .86 * t), -.6 + .3 * t); g.stroke(); }
+  }
+  R(g, -.3, -1.36, .6, .44, .1); g.fillStyle = '#4b4a35'; g.fill();                                          // mantlet dust cover
+  for (let i = 0; i < 4; i++) { g.lineWidth = .02; g.strokeStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.moveTo(-.26, -1.3 + i * .1); g.quadraticCurveTo(0, -1.25 + i * .1, .26, -1.3 + i * .1); g.stroke(); }
+  R(g, -.3, -1.36, .6, .44, .1); g.lineWidth = .025; g.strokeStyle = 'rgba(0,0,0,.7)'; g.stroke();
+  for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) tube(g, sx * 1.12, -.6 + i * .17, sx * 1.4, -.72 + i * .17, .1, '#3d4429');   // 902B smoke dischargers
+  panel(g, () => R(g, -.84, -.8, .44, .34, .04), pt, { ao: .04 }); R(g, -.8, -.82, .36, .07, .02); g.fillStyle = '#16232a'; g.fill();   // Sosna-U sight
+  C(g, .55, .3, .44); g.fillStyle = 'rgba(0,0,0,.3)'; g.fill(); hatch(g, .55, .3, .33, pt);                  // commander cupola + NSVT
+  for (const a of [-2.3, -1.6, -.9]) peri(g, .55 + Math.cos(a) * .4, .3 + Math.sin(a) * .4, .1, .05, a + Math.PI / 2);
+  tube(g, .62, .05, .62, -1.05, .06, '#262722'); R(g, .54, -.12, .18, .3, .02); g.fillStyle = '#2a2b25'; g.fill(); R(g, .74, -.05, .14, .18, .02); g.fillStyle = '#3f4a2b'; g.fill();
+  hatch(g, -.55, .38, .29, pt); peri(g, -.55, .02, .18, .06);
+  box(g, -.6, .92, 1.2, .3, pt);                                                                               // rear stowage
+  tube(g, -1.12, .7, -.25, 1.12, .17, '#41482b');                                                             // OPVT snorkel
+  dot(g, 0, .78, .05); dot(g, -.95, .62, .035); dot(g, .98, .55, .035);                                       // wind sensor, antennas
+  mark(g, side, .1, .66, .34);
+  weather(g, 2.7, 2.6, 12, { n: 14, scuffs: 40 });
+}
+// ── T-64BV ──
+function hullT64(g, M, pt, side) {
+  for (const sx of [-1, 1]) belt(g, sx * 1.44, -3.24, .54, 6.48, .138);
+  const ub = 1.13;
+  for (const sx of [-1, 1]) {
+    panel(g, () => P(g, [[sx * ub, -3.05], [sx * 1.71, -3.0], [sx * 1.71, 3.05], [sx * ub, 3.1]]), pt, { ao: .06 });
+    g.fillStyle = RUBBER; g.fillRect(sx > 0 ? 1.64 : -1.71, -2.8, .07, 5.6);
+    for (let i = 0; i < 5; i++) era(g, sx > 0 ? 1.5 : -1.71, -2.75 + i * .3, .21, .26, pt);                  // skirt ERA
+  }
+  const hull = () => P(g, [[-ub, -2.8], [-.95, -3.27], [.95, -3.27], [ub, -2.8], [ub, 3.12], [-ub, 3.12]]);
+  panel(g, hull, pt, { ao: .14 });
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 7; c++) era(g, -.93 + c * .268 - (r % 2) * .0, -3.22 + r * .27 + Math.abs(c - 3) * .03, .25, .25, pt);   // Kontakt-1 chevrons
+  g.lineWidth = .05; g.strokeStyle = 'rgba(20,22,12,.75)'; g.beginPath(); g.moveTo(-1.0, -2.28); g.lineTo(0, -2.12); g.lineTo(1.0, -2.28); g.stroke();
+  peri(g, 0, -2.25, .28, .07); hatch(g, 0, -1.88, .26, pt); light(g, -1.42, -2.82); light(g, 1.42, -2.82);
+  const gr = g.createRadialGradient(0, -.42, .95, 0, -.42, 1.3); gr.addColorStop(0, 'rgba(0,0,0,.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(-1.35, -1.75, 2.7, 2.7);
+  panel(g, () => R(g, -.95, .9, 1.9, .9, .04), pt, { ao: .05 }); bolts(g, [[-.88, .97], [.88, .97], [-.88, 1.72], [.88, 1.72]]);
+  grille(g, -1.05, 1.95, 2.1, .55, 12, false); mesh(g, -1.05, 2.6, 2.1, .45);                              // transverse engine: rear louvres
+  for (let i = 0; i < 3; i++) box(g, 1.18, -1.9 + i * .95, .48, .86, pt);
+  box(g, -1.66, -2.55, .48, 1.2, pt); box(g, -1.66, -1.2, .48, .9, pt); box(g, -1.66, 1.0, .48, 1.4, pt);
+  rope(g, [[-1.08, .5], [-1.1, 1.8], [-1.08, 2.95]]); rope(g, [[1.08, .5], [1.1, 1.8], [1.08, 2.95]]);
+  drum(g, -.58, 3.32, .84, .55, pt); drum(g, .58, 3.32, .84, .55, pt);
+  soot(g, -.55, 3.1, .5, .3, .45); soot(g, .55, 3.1, .5, .3, .45);
+  mark(g, side, 0, 1.35, .6);
+  weather(g, 3.4, 6.6, 21, { n: 30, scuffs: 90 });
+}
+function turT64(g, M, pt, side) {
+  gun(g, 0, -1.0, -5.54, .2, .17, PAINT_BASE[M.paint], { bands: .85, fume: [-2.3, -2.9, .3] });
+  const body = () => { g.beginPath(); g.ellipse(0, .02, 1.12, 1.16, 0, 0, Math.PI * 2); };
+  panel(g, body, pt, { ao: .24, dome: [0, .02, 1.12, 1.16] });
+  for (let i = 0; i < 9; i++) {                                                                               // Kontakt-1 bricks round the front arc
+    const a = -Math.PI / 2 + (i - 4) * .27, x = Math.sin(a + Math.PI / 2) * 1.1, y = -Math.cos(a + Math.PI / 2) * 1.08;
+    g.save(); g.translate(Math.cos(a) * 1.02, Math.sin(a) * 1.02); g.rotate(a + Math.PI / 2); era(g, -.14, -.13, .28, .26, pt); g.restore();
+    g.save(); g.translate(Math.cos(a) * .74, Math.sin(a) * .74); g.rotate(a + Math.PI / 2); era(g, -.12, -.11, .24, .22, pt); g.restore();
+  }
+  R(g, -.26, -1.22, .52, .38, .09); g.fillStyle = '#4b4a35'; g.fill(); g.lineWidth = .025; g.strokeStyle = 'rgba(0,0,0,.7)'; g.stroke();
+  for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) tube(g, sx * .98, -.1 + i * .16, sx * 1.24, -.2 + i * .16, .09, '#3d4429');
+  C(g, .5, .32, .4); g.fillStyle = 'rgba(0,0,0,.3)'; g.fill(); hatch(g, .5, .32, .3, pt);
+  tube(g, .56, .1, .56, -.95, .055, '#262722'); R(g, .48, -.05, .17, .26, .02); g.fillStyle = '#2a2b25'; g.fill();
+  hatch(g, -.5, .38, .28, pt); panel(g, () => R(g, -.74, -.55, .36, .3, .04), pt, { ao: .03 }); R(g, -.7, -.57, .28, .06, .02); g.fillStyle = '#16232a'; g.fill();
+  box(g, -.55, .95, 1.1, .26, pt); tube(g, -1.0, .62, -.2, 1.06, .16, '#41482b');
+  dot(g, -.9, .5, .035); dot(g, .92, .48, .035);
+  for (const sx of [-1, 1]) cross(g, sx * .86, .55, .3, sx * .5);
+  weather(g, 2.4, 2.5, 22, { n: 14, scuffs: 40 });
+}
+// ── BMP-2 ──
+function hullBMP2(g, M, pt, side) {
+  for (const sx of [-1, 1]) belt(g, sx * 1.42, -2.55, .29, 5.85, .125);
+  for (const sx of [-1, 1]) panel(g, () => P(g, [[sx * 1.2, -2.4], [sx * 1.5, -2.3], [sx * 1.5, 3.25], [sx * 1.2, 3.3]]), pt, { ao: .05 });   // narrow fenders
+  const hull = () => P(g, [[-1.22, -2.5], [-.42, -3.37], [.42, -3.37], [1.22, -2.5], [1.22, 3.3], [-1.22, 3.3]]);
+  panel(g, hull, pt, { ao: .14 });
+  g.save(); P(g, [[-1.22, -2.5], [-.42, -3.37], [.42, -3.37], [1.22, -2.5], [1.22, -1.95], [-1.22, -1.95]]); g.clip();     // ribbed bow plate
+  for (let y = -3.32; y < -1.95; y += .12) { g.lineWidth = .045; g.strokeStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.moveTo(-1.3, y); g.lineTo(1.3, y); g.stroke(); g.lineWidth = .02; g.strokeStyle = 'rgba(255,250,220,.14)'; g.beginPath(); g.moveTo(-1.3, y - .035); g.lineTo(1.3, y - .035); g.stroke(); }
+  g.restore();
+  light(g, -.55, -2.75); light(g, .55, -2.75);
+  hatch(g, -.72, -1.68, .26, pt); for (const x of [-.95, -.72, -.49]) peri(g, x, -1.98, .13, .05);         // driver
+  hatch(g, -.72, -1.05, .25, pt); peri(g, -.72, -1.34, .14, .05);                                             // troop commander
+  grille(g, .12, -2.3, 1.0, .45, 7, false); mesh(g, .12, -1.75, 1.0, .62); grille(g, .2, -1.05, .85, .3, 5, false, .8);   // engine (front right)
+  soot(g, 1.3, -1.7, .5, .45, .5);
+  const gr = g.createRadialGradient(0, -.32, .78, 0, -.32, 1.12); gr.addColorStop(0, 'rgba(0,0,0,.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(-1.2, -1.45, 2.4, 2.3);
+  for (const sx of [-1, 1]) for (let i = 0; i < 2; i++) {                                                     // troop compartment roof hatches
+    panel(g, () => R(g, sx > 0 ? .1 : -1.05, .95 + i * .92, .95, .8, .05), pt, { ao: .05 }); bolts(g, [[sx * .55, 1.0 + i * .92]], .02);
+  }
+  for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) peri(g, sx * 1.16, .9 + i * .48, .05, .14);
+  for (const sx of [-1, 1]) { panel(g, () => R(g, sx > 0 ? .05 : -1.05, 2.86, 1.0, .46, .04), pt, { ao: .04, tint: 'rgba(0,0,0,.08)' }); C(g, sx * .55, 3.08, .06); g.fillStyle = DARK; g.fill(); }   // rear doors (fuel tanks)
+  rope(g, [[-1.15, -.9], [-1.17, .6], [-1.15, 2.6]]);
+  mark(g, side, .55, 1.36, .42);
+  weather(g, 3.1, 6.6, 31, { n: 30, scuffs: 85 });
+}
+function turBMP2(g, M, pt, side) {
+  gun(g, 0, -.78, -3.3, .09, .075, '#2f3127', { perf: true });
+  tube(g, -.16, -.7, -.16, -.95, .03, '#232420');                                                             // coax PKT
+  const body = () => { g.beginPath(); g.moveTo(-.38, -.86); g.lineTo(.38, -.86); g.bezierCurveTo(.86, -.6, .98, -.1, .95, .3); g.bezierCurveTo(.9, .82, .55, 1.02, 0, 1.04); g.bezierCurveTo(-.55, 1.02, -.9, .82, -.95, .3); g.bezierCurveTo(-.98, -.1, -.86, -.6, -.38, -.86); g.closePath(); };
+  panel(g, body, pt, { ao: .2, dome: [0, .1, .98, 1.0] });
+  R(g, -.22, -1.0, .44, .3, .06); g.fillStyle = '#3e4428'; g.fill(); g.lineWidth = .02; g.strokeStyle = 'rgba(0,0,0,.7)'; g.stroke();
+  hatch(g, .42, .18, .27, pt); hatch(g, -.42, .2, .26, pt);
+  for (const a of [-2.4, -1.57, -.75]) peri(g, .42 + Math.cos(a) * .33, .18 + Math.sin(a) * .33, .09, .045, a + Math.PI / 2);
+  panel(g, () => R(g, -.56, -.62, .32, .24, .03), pt, { ao: .03 }); R(g, -.53, -.64, .26, .05, .02); g.fillStyle = '#16232a'; g.fill();
+  tube(g, .2, .6, .2, -.65, .14, '#3b4227'); R(g, .12, .5, .16, .18, .02); g.fillStyle = '#2a2b25'; g.fill();   // 9M113 Konkurs on its launcher
+  for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) tube(g, sx * .8, .4 + i * .14, sx * 1.0, .48 + i * .14, .08, '#3d4429');
+  dot(g, -.7, .72, .03);
+  weather(g, 2, 2.1, 32, { n: 10, scuffs: 30 });
+}
+// ── M2A2 ODS Bradley ──
+function hullBradley(g, M, pt, side) {
+  for (const sx of [-1, 1]) belt(g, sx * 1.38, -3.25, .53, 6.5, .152);
+  for (const sx of [-1, 1]) {                                                                                 // bolted side armour skirts
+    panel(g, () => R(g, sx > 0 ? 1.5 : -1.805, -2.85, .305, 5.75, .04), pt, { ao: .05, tint: 'rgba(0,0,0,.06)' });
+    for (let y = -2.7; y < 2.85; y += .32) bolts(g, [[sx * 1.65, y]], .022);
+  }
+  const hull = () => P(g, [[-1.5, -2.62], [-1.38, -3.275], [1.38, -3.275], [1.5, -2.62], [1.5, 3.2], [-1.5, 3.2]]);
+  panel(g, hull, pt, { ao: .14 });
+  panel(g, () => P(g, [[-1.32, -3.24], [1.32, -3.24], [1.36, -2.7], [-1.36, -2.7]]), pt, { ao: .05, tint: 'rgba(0,0,0,.08)' });   // trim vane
+  for (let x = -1.2; x <= 1.2; x += .3) bolts(g, [[x, -2.76]], .02);
+  light(g, -1.32, -2.95); light(g, 1.32, -2.95);
+  hatch(g, -.98, -2.18, .27, pt); for (const a of [-2.6, -2.0, -1.4, -.8]) peri(g, -.98 + Math.cos(a) * .36, -2.18 + Math.sin(a) * .36, .1, .045, a + Math.PI / 2);
+  mesh(g, .0, -2.6, 1.32, .66); grille(g, .55, -1.86, .78, .5, 6, false); soot(g, 1.45, -2.0, .45, .4, .5);   // engine (front right) + exhaust
+  const gr = g.createRadialGradient(.28, -.05, .95, .28, -.05, 1.3); gr.addColorStop(0, 'rgba(0,0,0,.42)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(-1.1, -1.4, 2.8, 2.7);
+  panel(g, () => R(g, -.75, 1.45, 1.5, 1.05, .05), pt, { ao: .06 });                                         // cargo hatch
+  bolts(g, [[-.68, 1.52], [.68, 1.52], [-.68, 2.43], [.68, 2.43]]);
+  panel(g, () => R(g, -1.2, 2.62, 2.4, .58, .04), pt, { ao: .05, tint: 'rgba(0,0,0,.06)' });                 // rear ramp
+  for (const sx of [-1, 1]) { box(g, sx > 0 ? 1.08 : -1.48, 1.25, .4, 1.25, '#5b553a'); box(g, sx > 0 ? 1.08 : -1.48, -.15, .4, .9, pt); }   // stowage racks
+  R(g, -1.42, .95, .55, .28, .08); g.fillStyle = '#4f5a33'; g.fill(); R(g, .9, 2.3, .45, .26, .08); g.fillStyle = '#6a6346'; g.fill();   // bags
+  cross(g, -.75, -1.25, .55); cross(g, 0, 2.9, .4);
+  weather(g, 3.6, 6.5, 41, { n: 30, scuffs: 90 });
+}
+function turBradley(g, M, pt, side) {                                    // turret frame: origin = ring centre
+  gun(g, 0, -.95, -3.15, .09, .075, '#2c2d27');
+  R(g, -.14, -1.12, .28, .32, .05); g.fillStyle = '#3a4129'; g.fill(); g.lineWidth = .02; g.strokeStyle = 'rgba(0,0,0,.7)'; g.stroke();
+  tube(g, .22, -.85, .22, -1.05, .035, '#232420');
+  const body = () => P(g, [[-.62, -.98], [.62, -.98], [1.02, -.55], [1.08, .62], [.82, 1.0], [-.82, 1.0], [-1.08, .62], [-1.02, -.55]]);
+  panel(g, body, pt, { ao: .2, dome: [0, 0, 1.1, 1.05] });
+  panel(g, () => R(g, -1.52, -.65, .46, 1.3, .05), pt, { ao: .05, tint: 'rgba(0,0,0,.06)' });               // TOW launcher box (left)
+  for (const y of [-.62, -.62]) { C(g, -1.41, y, .07); g.fillStyle = '#121310'; g.fill(); C(g, -1.18, y, .07); g.fill(); }
+  panel(g, () => R(g, -.72, -.78, .4, .32, .04), pt, { ao: .03 }); R(g, -.68, -.8, .32, .07, .02); g.fillStyle = '#16232a'; g.fill();   // ISU sight
+  hatch(g, .45, .35, .3, pt); for (const a of [-2.5, -1.57, -.6]) peri(g, .45 + Math.cos(a) * .38, .35 + Math.sin(a) * .38, .1, .045, a + Math.PI / 2);
+  hatch(g, -.42, .35, .27, pt);
+  for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) tube(g, sx * .85, -.85 + i * .13, sx * 1.05, -.95 + i * .13, .075, '#3a4129');
+  box(g, -.85, .82, 1.7, .24, pt); dot(g, .85, .7, .035); dot(g, -.85, .7, .035);
+  cross(g, .05, -.2, .38);
+  weather(g, 2.4, 2.2, 42, { n: 12, scuffs: 35 });
+}
+// ── BTR-82A ──
+function hullBTR82(g, M, pt, side) {
+  const ax = [-2.32, -.92, .72, 2.08];
+  for (const y of ax) for (const sx of [-1, 1]) tyre(g, sx * 1.27, y, .33, 1.08);
+  const hull = () => P(g, [[-1.2, -2.72], [-.6, -3.825], [.6, -3.825], [1.2, -2.72], [1.25, -1.2], [1.25, 3.5], [.9, 3.825], [-.9, 3.825], [-1.25, 3.5], [-1.25, -1.2]]);
+  panel(g, hull, pt, { ao: .15 });
+  for (const sx of [-1, 1]) {
+    panel(g, () => P(g, [[sx * .2, -3.2], [sx * .82, -3.0], [sx * .98, -2.62], [sx * .18, -2.72]]), pt, { ao: .03, tint: 'rgba(0,0,0,.1)' });   // windscreen armour covers
+    R(g, sx > 0 ? .3 : -.85, -2.98, .55, .1, .02); g.fillStyle = '#152029'; g.fill();
+    hatch(g, sx * .5, -2.28, .26, pt);
+    light(g, sx * .5, -3.55, .06);
+  }
+  const gr = g.createRadialGradient(0, -1.05, .55, 0, -1.05, .9); gr.addColorStop(0, 'rgba(0,0,0,.45)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(-1, -2, 2, 1.9);
+  for (const sx of [-1, 1]) { panel(g, () => R(g, sx > 0 ? .25 : -1.05, -.2, .8, .9, .05), pt, { ao: .05 }); for (let i = 0; i < 3; i++) peri(g, sx * 1.2, -1.4 + i * .55, .05, .14); }   // troop hatches
+  for (const sx of [-1, 1]) { panel(g, () => R(g, sx > 0 ? 1.12 : -1.3, -.05, .18, 1.1, .03), pt, { ao: .03, tint: 'rgba(0,0,0,.12)' }); }   // side doors / steps
+  mesh(g, -1.0, 1.35, .9, 1.25); mesh(g, .1, 1.35, .9, 1.25); grille(g, -.9, 2.75, 1.8, .55, 9, false);      // engine deck
+  panel(g, () => R(g, -.5, 3.4, 1.0, .35, .05), pt, { ao: .03 });                                              // water-jet cover
+  soot(g, -1.1, 3.55, .45, .35, .5); soot(g, 1.1, 3.55, .45, .35, .5);
+  rope(g, [[-1.15, 1.2], [-1.18, 2.4], [-1.12, 3.3]]);
+  box(g, .55, .9, .55, .32, pt);
+  mark(g, side, 0, .3, .55);
+  weather(g, 2.9, 7.6, 51, { n: 30, scuffs: 90 });
+}
+function turBTR82(g, M, pt, side) {
+  gun(g, -.02, -.6, -2.9, .085, .07, '#2c2d27', { perf: true });
+  tube(g, .2, -.55, .2, -.95, .04, '#232420');
+  const body = () => { g.beginPath(); g.ellipse(0, .03, .72, .75, 0, 0, Math.PI * 2); };
+  panel(g, body, pt, { ao: .18, dome: [0, .03, .72, .75] });
+  R(g, -.2, -.78, .4, .28, .05); g.fillStyle = '#3e4428'; g.fill(); g.lineWidth = .02; g.strokeStyle = 'rgba(0,0,0,.7)'; g.stroke();
+  panel(g, () => R(g, -.48, -.45, .3, .24, .03), pt, { ao: .03 }); R(g, -.45, -.47, .24, .05, .02); g.fillStyle = '#16232a'; g.fill();
+  hatch(g, .22, .18, .25, pt);
+  for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) tube(g, sx * .6, .2 + i * .13, sx * .78, .26 + i * .13, .07, '#3d4429');
+  dot(g, -.5, .45, .03);
+  weather(g, 1.6, 1.6, 52, { n: 8, scuffs: 24 });
+}
+// ── BTR-4E ──
+function hullBTR4(g, M, pt, side) {
+  const ax = [-2.5, -1.1, .9, 2.3];
+  for (const y of ax) for (const sx of [-1, 1]) tyre(g, sx * 1.27, y, .4, 1.15);
+  const hull = () => P(g, [[-1.2, -3.88], [1.2, -3.88], [1.3, -3.1], [1.3, 3.75], [1.15, 3.88], [-1.15, 3.88], [-1.3, 3.75], [-1.3, -3.1]]);
+  panel(g, hull, pt, { ao: .15 });
+  panel(g, () => P(g, [[-1.18, -3.84], [1.18, -3.84], [1.25, -3.25], [-1.25, -3.25]]), pt, { ao: .04, tint: 'rgba(0,0,0,.1)' });   // nose plate
+  for (const sx of [-1, 1]) {                                                                                  // large windscreens with armoured shutters up
+    panel(g, () => P(g, [[sx * .1, -3.18], [sx * 1.16, -3.18], [sx * 1.16, -2.78], [sx * .1, -2.78]]), pt, { ao: .03, tint: 'rgba(0,0,0,.14)' });
+    R(g, sx > 0 ? .18 : -1.08, -3.12, .9, .18, .02); g.fillStyle = '#16212a'; g.fill();
+    hatch(g, sx * .6, -2.35, .27, pt); light(g, sx * 1.02, -3.66, .06);
+  }
+  panel(g, () => R(g, -1.05, -1.95, 2.1, 1.45, .05), pt, { ao: .06 });                                         // engine compartment behind the crew
+  mesh(g, -.9, -1.82, .85, .7); mesh(g, .05, -1.82, .85, .7); grille(g, -.9, -1.0, 1.8, .4, 9, false);
+  soot(g, 1.35, -.85, .45, .4, .5);
+  const gr = g.createRadialGradient(0, .22, .7, 0, .22, 1.1); gr.addColorStop(0, 'rgba(0,0,0,.42)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(-1.2, -.95, 2.4, 2.4);
+  for (const sx of [-1, 1]) { panel(g, () => R(g, sx > 0 ? .18 : -1.12, 1.35, .94, 1.05, .05), pt, { ao: .05 }); for (let i = 0; i < 4; i++) peri(g, sx * 1.24, 1.2 + i * .5, .05, .13); }
+  panel(g, () => R(g, -1.1, 3.0, 2.2, .82, .05), pt, { ao: .05, tint: 'rgba(0,0,0,.05)' });                   // rear doors
+  g.lineWidth = .02; g.strokeStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.moveTo(0, 3.02); g.lineTo(0, 3.8); g.stroke();
+  box(g, -1.2, -.35, .45, .62, pt); box(g, .78, 2.45, .42, .5, pt);
+  rope(g, [[-1.2, .4], [-1.22, 1.9], [-1.2, 2.9]]);
+  cross(g, 0, -2.4, .5); cross(g, 0, 3.4, .45);
+  weather(g, 2.94, 7.7, 61, { n: 30, scuffs: 90 });
+}
+function turBTR4(g, M, pt, side) {                                        // "Parus" remote weapon module
+  gun(g, 0, -.75, -3.1, .085, .07, '#2c2d27', { perf: true });
+  const body = () => P(g, [[-.5, -.8], [.5, -.8], [.86, -.4], [.86, .7], [.6, .98], [-.6, .98], [-.86, .7], [-.86, -.4]]);
+  panel(g, body, pt, { ao: .18, dome: [0, .1, .9, .95] });
+  R(g, -.2, -.9, .4, .25, .04); g.fillStyle = '#3e4428'; g.fill();
+  panel(g, () => R(g, .86, -.45, .28, 1.0, .04), pt, { ao: .03 }); C(g, 1.0, -.4, .07); g.fillStyle = '#121310'; g.fill();   // Barrier ATGM launcher
+  tube(g, -.6, -.45, -.6, -.95, .09, '#2f3127');                                                                // 30mm AGS grenade launcher
+  panel(g, () => R(g, -.25, -.4, .5, .36, .04), pt, { ao: .03 }); R(g, -.2, -.43, .4, .07, .02); g.fillStyle = '#16232a'; g.fill();   // sight block
+  for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) tube(g, sx * .72, .2 + i * .14, sx * .9, .26 + i * .14, .07, '#3d4429');
+  dot(g, .55, .75, .03);
+  weather(g, 1.9, 2, 62, { n: 8, scuffs: 24 });
+}
+// anti-drone cage over the turret ("mangal"): frame posts and welded mesh
+function cageArt(g, M) {
+  const w = { tank: 3.3, ifv: 2.5, apc: 2.0 }[M.role], h = { tank: 3.6, ifv: 2.8, apc: 2.3 }[M.role];
+  const x = -w / 2, y = -h / 2 + .2;
+  g.lineWidth = .05; g.strokeStyle = 'rgba(62,58,44,.95)'; R(g, x, y, w, h, .15); g.stroke();
+  g.lineWidth = .02; g.strokeStyle = 'rgba(80,76,60,.6)';
+  for (let t = x + .25; t < x + w; t += .25) { g.beginPath(); g.moveTo(t, y); g.lineTo(t, y + h); g.stroke(); }
+  for (let t = y + .25; t < y + h; t += .25) { g.beginPath(); g.moveTo(x, t); g.lineTo(x + w, t); g.stroke(); }
+  for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h], [x + w / 2, y], [x + w / 2, y + h]]) dot(g, px, py, .06, '#2d2b22');
+}
+const DRAW = { tank: { red: [hullT72, turT72], blue: [hullT64, turT64] }, ifv: { red: [hullBMP2, turBMP2], blue: [hullBradley, turBradley] }, apc: { red: [hullBTR82, turBTR82], blue: [hullBTR4, turBTR4] } };
+const _art = {};
+function art(role, side) {
+  const key = role + side; if (_art[key]) return _art[key];
+  const M = MODELS[role][side], [dh, dt] = DRAW[role][side], seed = key.length * 31 + key.charCodeAt(0);
+  const mg = .3, hw = M.W + mg * 2, hh = M.hy * 2 + mg * 2;
+  const [hc, hg] = mkCv(hw, hh); dh(hg, M, pat(hg, M.paint), side); grain(hc, 10, seed);
+  const [tc, tg] = mkCv(M.R * 2, M.R * 2); dt(tg, M, pat(tg, M.paint), side); grain(tc, 10, seed + 1);
+  const [cc, cg] = mkCv(M.R * 2, M.R * 2); cageArt(cg, M);
+  return (_art[key] = { M, hw, hh, hull: blobUrl(hc), tur: blobUrl(tc), cage: blobUrl(cc),
+    wHull: blobUrl(burnt(hc, seed + 5)), wTur: blobUrl(burnt(tc, seed + 6)) });
+}
+
+// ═══ soldiers ═══
+const UNI = {
+  blue: { camo: 'u_mm14', carrier: '#5c5a3d', helmet: '#706a4b', tape: '#f4d21f', pack: '#4d4c35', glove: '#26251f', boot: '#2b2620' },
+  red:  { camo: 'u_emr',  carrier: '#4d5433', helmet: null,       tape: '#eeeeea', pack: '#4a4e32', glove: '#22221d', boot: '#1f1d19' },
+};
+const FR = 72, FM = 1.4, FS = FR / FM;            // frame px, frame metres, px per metre
+const KINDS = ['rifle', 'mg', 'rpg', 'op', 'crew'];
+function limb(g, x0, y0, x1, y1, w, fill) { g.lineCap = 'round'; g.lineWidth = w + .03; g.strokeStyle = 'rgba(12,13,8,.85)'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.lineWidth = w; g.strokeStyle = fill; g.stroke(); }
+function soldier(g, side, kind, pose) {
+  const U = UNI[side], cm = pat(g, U.camo, FS), prone = pose === 3, step = pose === 1 ? 1 : pose === 2 ? -1 : 0;
+  g.save(); if (prone) g.scale(.74, .74);
+  const boot = (x, y) => { g.beginPath(); g.ellipse(x, y, .055, .13, 0, 0, Math.PI * 2); g.fillStyle = U.boot; g.fill(); };
+  // legs
+  if (prone) { for (const sx of [-1, 1]) { limb(g, sx * .1, .3, sx * .2, .82, .15, cm); boot(sx * .22, .9); } }
+  else if (step) { limb(g, -.11, .02, -.12, -.12 * step + .06, .14, cm); limb(g, .11, .02, .12, .16 * step + .06, .14, cm); boot(-.12, -.2 * step + .05); boot(.12, .24 * step + .05); }
+  else { boot(-.12, .1); boot(.12, .1); }
+  // backpack / slung weapon on the back
+  const back = kind === 'rifle' || kind === 'mg' || kind === 'op';
+  if (back && !prone) panel(g, () => R(g, -.16, .06, .32, .2, .05), U.pack, { ao: .03, lw: .02 });
+  // torso + plate carrier
+  const ty = prone ? -.1 : 0, tl = prone ? .5 : .27;
+  panel(g, () => R(g, -.24, ty - .13, .48, tl, .11), cm, { ao: .04, lw: .022 });
+  panel(g, () => R(g, -.18, ty - .12, .36, tl - .03, .05), U.carrier, { ao: .03, lw: .018, hl: true });
+  for (let i = 0; i < 3; i++) { R(g, -.15 + i * .105, ty - .135, .09, .07, .015); g.fillStyle = U.carrier; g.fill(); g.lineWidth = .012; g.strokeStyle = 'rgba(0,0,0,.6)'; g.stroke(); }
+  // arms + weapon
+  const sw = pose === 1 ? .04 : pose === 2 ? -.04 : 0;
+  const armL = (hx, hy) => { limb(g, -.2, -.05, hx, hy, .095, cm); C(g, hx, hy, .04); g.fillStyle = U.glove; g.fill(); };
+  const armR = (hx, hy) => { limb(g, .2, -.03, hx, hy, .095, cm); C(g, hx, hy, .04); g.fillStyle = U.glove; g.fill(); };
+  const tape = () => { g.lineWidth = .1; g.strokeStyle = U.tape; for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * .23, -.1 + (prone ? -.06 : 0)); g.lineTo(sx * .25, -.01 + (prone ? -.06 : 0)); g.stroke(); } };
+  const slung = () => { g.lineWidth = .045; g.strokeStyle = '#1d1e1a'; g.beginPath(); g.moveTo(-.24, .2); g.lineTo(.22, -.06); g.stroke(); g.lineWidth = .02; g.strokeStyle = 'rgba(160,150,120,.3)'; g.stroke(); };
+  if (prone) {
+    const W = kind === 'mg' ? [.06, -.05, .02, -1.0] : kind === 'rpg' ? [.16, .2, .16, -.9] : [.07, -.08, .03, -.92];
+    tube(g, W[0], W[1], W[2], W[3], kind === 'rpg' ? .075 : .05, '#1d1e1a', kind === 'rpg' ? .075 : .045);
+    if (kind === 'rpg') tube(g, .16, -.9, .16, -1.15, .09, '#3d4429', .03);
+    armL(-.02, -.62); armR(.1, -.32); tape();
+  } else if (kind === 'rifle') {
+    tube(g, .13, .07, .04, -.66, .045, '#1b1c18', .04); R(g, .03, -.24, .07, .1, .02); g.fillStyle = '#121310'; g.fill(); R(g, .06, -.14, .05, .08, .01); g.fillStyle = '#0d0e0c'; g.fill();
+    armL(.05 + sw * .2, -.4); armR(.11, -.12); tape();
+  } else if (kind === 'mg') {
+    tube(g, .16, .1, .07, -.84, .055, '#1a1b17', .045); R(g, -.04, -.3, .12, .13, .02); g.fillStyle = '#2f3427'; g.fill(); g.lineWidth = .012; g.strokeStyle = '#000'; g.stroke();
+    armL(.06, -.42); armR(.14, -.1); tape();
+  } else if (kind === 'rpg') {
+    tube(g, .17, .44, .17, -.5, .075, '#4f4a2c'); tube(g, .17, -.5, .17, -.8, .09, '#3c4428', .03); R(g, .13, -.12, .08, .12, .02); g.fillStyle = '#1b1c18'; g.fill();
+    armL(.12, -.32); armR(.18, -.08); tape(); slung();
+  } else if (kind === 'op') {
+    slung(); R(g, -.11, -.36, .22, .12, .03); g.fillStyle = '#26282b'; g.fill(); g.lineWidth = .012; g.strokeStyle = '#000'; g.stroke();
+    g.lineWidth = .012; g.strokeStyle = '#555'; for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(sx * .08, -.36); g.lineTo(sx * .1, -.5); g.stroke(); }
+    armL(-.08, -.3); armR(.08, -.3); tape();
+  } else {
+    slung(); armL(-.27 - sw, .1 + sw * 2); armR(.27 + sw, .1 - sw * 2); tape();
+  }
+  // helmet
+  const hy = prone ? -.38 : -.04;
+  g.beginPath(); g.ellipse(.02, hy + .03, .15, .14, 0, 0, Math.PI * 2); g.fillStyle = 'rgba(0,0,0,.28)'; g.fill();
+  panel(g, () => { g.beginPath(); g.ellipse(0, hy, .14, .15, 0, 0, Math.PI * 2); }, U.helmet ?? cm, { ao: .05, lw: .02 });
+  R(g, -.04, hy - .16, .08, .04, .01); g.fillStyle = '#1a1b16'; g.fill();                                         // NVG mount
+  g.beginPath(); g.ellipse(0, hy, .145, .155, 0, 0, Math.PI * 2); g.lineWidth = .018; g.strokeStyle = 'rgba(20,20,14,.6)'; g.stroke();
+  if (kind === 'op') { R(g, -.09, hy - .12, .18, .06, .02); g.fillStyle = '#111'; g.fill(); }                    // FPV goggles
+  g.restore();
+}
+const _sheets = {};
+function sheet(side) {
+  if (_sheets[side]) return _sheets[side];
+  const c = document.createElement('canvas'); c.width = FR * 4; c.height = FR * KINDS.length;
+  const g = c.getContext('2d'); g.lineJoin = 'round';
+  KINDS.forEach((k, row) => { for (let col = 0; col < 4; col++) { g.setTransform(FS, 0, 0, FS, col * FR + FR / 2, row * FR + FR / 2); soldier(g, side, k, col); } });
+  g.setTransform(1, 0, 0, 1, 0, 0); grain(c, 8, side.length);
+  return (_sheets[side] = blobUrl(c));
+}
+
+// ═══ crew-served weapons & trucks ═══
+const _eq = {};
+function eqArt(name) {
+  if (_eq[name]) return _eq[name];
+  let c, g;
+  if (name === 'mortar') {                                                   // 2B14 Podnos 82 mm, laid at ~60°
+    [c, g] = mkCv(1.7, 1.7, 60);
+    C(g, 0, .38, .27); g.fillStyle = '#2a2c25'; g.fill(); g.lineWidth = .02; g.strokeStyle = '#000'; g.stroke();
+    for (let a = 0; a < 6; a++) { g.beginPath(); g.moveTo(0, .38); g.lineTo(Math.cos(a) * .25, .38 + Math.sin(a) * .25); g.lineWidth = .02; g.strokeStyle = 'rgba(255,255,255,.12)'; g.stroke(); }
+    for (const sx of [-1, 1]) tube(g, 0, -.28, sx * .3, .02, .035, '#2f3328');
+    tube(g, 0, .36, 0, -.5, .1, '#3a4029'); C(g, 0, -.5, .045); g.fillStyle = '#050505'; g.fill();
+    R(g, .03, -.2, .1, .08, .02); g.fillStyle = '#1a1b16'; g.fill();
+  } else if (name === 'crate') {                                             // wooden ammunition crate
+    [c, g] = mkCv(.8, .5, 60);
+    panel(g, () => R(g, -.36, -.17, .72, .34, .02), '#6e5b34', { ao: .03, lw: .015 });
+    for (const y of [-.06, .06]) { g.lineWidth = .01; g.strokeStyle = 'rgba(0,0,0,.4)'; g.beginPath(); g.moveTo(-.35, y); g.lineTo(.35, y); g.stroke(); }
+    for (const x of [-.3, .3]) { g.fillStyle = '#2b2416'; g.fillRect(x - .03, -.17, .06, .34); }
+    g.font = '900 .07px Arial'; g.fillStyle = 'rgba(20,16,8,.6)'; g.textAlign = 'center'; g.fillText('82', 0, .02);
+  } else if (name === 'howitzer') {                                          // D-30 122 mm on its three trails
+    [c, g] = mkCv(10.4, 10.4, 30);
+    const pt = pat(g, 'ru_green', 30);
+    for (const a of [180, 60, 300]) {
+      g.save(); g.rotate(a * Math.PI / 180);
+      panel(g, () => P(g, [[-.18, .4], [.18, .4], [.13, 3.35], [-.13, 3.35]]), pt, { ao: .04 });
+      panel(g, () => R(g, -.32, 3.25, .64, .22, .04), '#2c2e26', { ao: .02 });
+      g.restore();
+    }
+    C(g, 0, 0, .68); g.fillStyle = '#2c2e26'; g.fill(); g.lineWidth = .03; g.strokeStyle = '#000'; g.stroke();
+    for (const sx of [-1, 1]) tyre(g, sx * 1.0, .25, .32, .95);
+    panel(g, () => R(g, -.5, -.5, 1.0, 1.15, .1), pt, { ao: .08 });
+    gun(g, 0, .45, -4.6, .17, .15, '#4a5631', { brake: [.36, .27] });
+    tube(g, -.12, .3, -.12, -1.35, .1, '#46512f'); tube(g, .12, .3, .12, -1.35, .1, '#46512f');
+    for (const sx of [-1, 1]) panel(g, () => P(g, [[sx * .12, -.95], [sx * 1.0, -.72], [sx * 1.05, -.55], [sx * .16, -.78]]), pt, { ao: .03 });   // gun shield
+    R(g, -.2, .55, .4, .3, .04); g.fillStyle = '#2a2c24'; g.fill();
+    weather(g, 6, 6, 71, { n: 16, scuffs: 50 });
+  } else if (name.startsWith('truck')) {                                    // Ural-4320 (RU) / KrAZ-6322 (UA) cargo trucks
+    const side = name.endsWith('blue') ? 'blue' : 'red';
+    [c, g] = mkCv(3.1, 8.2, 30);
+    const pt = pat(g, side === 'blue' ? 'nato_grn' : 'ru_green', 30), tarp = side === 'blue' ? '#4e5434' : '#5b5e3c';
+    for (const y of [-2.45, 1.55, 2.95]) for (const sx of [-1, 1]) tyre(g, sx * 1.1, y, .38, 1.1);
+    panel(g, () => R(g, -1.0, -3.7, 2.0, .25, .05), '#2a2b25', { ao: .02 });                                  // bumper
+    panel(g, () => P(g, [[-.85, -3.5], [.85, -3.5], [.95, -2.2], [-.95, -2.2]]), pt, { ao: .08 });          // bonnet
+    grille(g, -.6, -3.48, 1.2, .22, 8, true);
+    for (const sx of [-1, 1]) panel(g, () => R(g, sx > 0 ? .86 : -1.26, -3.0, .4, 1.15, .08), pt, { ao: .05 });   // front wings
+    panel(g, () => R(g, -1.12, -2.2, 2.24, 1.25, .1), pt, { ao: .1 });                                          // cab
+    R(g, -1.0, -2.15, 2.0, .2, .03); g.fillStyle = '#18232b'; g.fill();                                          // windscreen
+    tyre(g, 0, -.75, .38, 1.0);                                                                                   // spare wheel
+    panel(g, () => R(g, -1.25, -.4, 2.5, 4.05, .06), tarp, { ao: .12 });                                         // canvas tilt
+    for (let y = -.05; y < 3.6; y += .62) { g.lineWidth = .05; g.strokeStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.moveTo(-1.22, y); g.lineTo(1.22, y); g.stroke(); }
+    g.lineWidth = .03; g.strokeStyle = 'rgba(255,250,220,.1)'; g.beginPath(); g.moveTo(0, -.35); g.lineTo(0, 3.6); g.stroke();
+    mark(g, side, 0, 1.6, .9);
+    weather(g, 2.5, 7.5, 81, { n: 20, scuffs: 60 });
+  }
+  grain(c, 8, name.length);
+  return (_eq[name] = { url: blobUrl(c), w: c.width, h: c.height });
+}
+
+return { S, MODELS, art, sheet, eqArt, KINDS, model: (role, side) => MODELS[role]?.[side] ?? MODELS[role]?.red ?? null, rngOf };
+})();
+
+// ═══ GFX runtime: marker HTML, smooth movement, track marks, particles, wrecks ═══
+(() => {
+const D2R = Math.PI / 180, mc = map.getContainer();
+const pc = (v, B) => (v / B * 100).toFixed(3) + '%';
+const _ppmNow = () => 1 / (40075016.686 * Math.cos(map.getCenter().lat * D2R) / (256 * Math.pow(2, map.getZoom())));
+const offLL = (lat, lng, east, north) => [lat + north / 111320, lng + east / (111320 * Math.cos(lat * D2R))];
+// hull frame (x right, y rear) at heading h (clockwise from north) → metres east / north
+const hullVec = (x, y, h) => { const c = Math.cos(h * D2R), s = Math.sin(h * D2R); return [x * c - y * s, -(x * s + y * c)]; };
+const hullLL = (ll, h, x, y) => { const [e, n] = hullVec(x, y, h); return offLL(ll.lat, ll.lng, e, n); };
+
+// ── marker HTML ──
+let _sheetCss = false;
+function ensureSheets() {
+  if (_sheetCss) return; _sheetCss = true;
+  const st = document.createElement('style');
+  st.textContent = `.fg-blue{background-image:url(${GFX.sheet('blue')})}.fg-red{background-image:url(${GFX.sheet('red')})}`;
+  document.head.appendChild(st);
+}
+GFX.fig = (side, kind) => { ensureSheets(); return `<i class="fg fg-${side === 'red' ? 'red' : 'blue'} fk-${GFX.KINDS.includes(kind) ? kind : 'rifle'}"></i>`; };
+GFX.eqImg = name => `<img class="eq-img" alt="" draggable="false" src="${GFX.eqArt(name).url}">`;
+GFX.vehBody = (role, side, mangalHp, ghost) => {
+  const A = GFX.art(role, side === 'red' ? 'red' : 'blue'), M = A.M, B = M.B;
+  const [px, py] = M.geo.piv;
+  const sel = `left:${pc(B / 2 - M.W / 2 - .35, B)};top:${pc(B / 2 - M.L / 2 - .35, B)};width:${pc(M.W + .7, B)};height:${pc(M.L + .7, B)}`;
+  return { cls: 'u-veh', style: `--B:${B};--hr:${M.hy.toFixed(2)}`,
+    html: `<div class="v-art"><div class="veh-hdg"><div class="v-sel" style="${sel}"></div>`
+      + `<img class="v-hull" alt="" draggable="false" src="${A.hull}" style="left:${pc(B / 2 - A.hw / 2, B)};top:${pc(B / 2 - A.hh / 2, B)};width:${pc(A.hw, B)};height:${pc(A.hh, B)}">`
+      + `<div class="veh-gun" style="left:${pc(B / 2 + px - M.R, B)};top:${pc(B / 2 + py - M.R, B)};width:${pc(M.R * 2, B)};height:${pc(M.R * 2, B)}">`
+      + `<img alt="" draggable="false" src="${A.tur}">${mangalHp > 0 ? `<img alt="" class="v-cage" draggable="false" src="${A.cage}">` : ''}</div></div></div>` };
+};
+GFX.truckIcon = side => {
+  const T = GFX.eqArt('truck-' + (side === 'red' ? 'red' : 'blue')), B = 8.2, w = T.w / 30;
+  return L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0],
+    html: `<div class="soldier-marker u-veh cv-truck" style="--B:${B};--hr:4.1"><div class="v-art"><div class="veh-hdg"><img class="v-hull" alt="" src="${T.url}" style="left:${pc((B - w) / 2, B)};top:0;width:${pc(w, B)};height:100%"></div></div></div>` });
+};
+// keep rotations continuous so 359° → 1° turns 2°, not 358° the other way round
+GFX.cont = (prev, a) => prev == null ? a : prev + ((((a - prev) % 360) + 540) % 360 - 180);
+
+// ── where a marker is drawn right now: gliding markers move linearly over 1 s from where they were
+// drawn to their new position (same as the CSS transition, but works in background tabs too) ──
+{ const set = L.Marker.prototype.setLatLng;
+  L.Marker.prototype.setLatLng = function (ll) {
+    if (this._glideOn && this._map) { this._gFrom = visLL(this); this._gT0 = performance.now(); }
+    return set.call(this, ll);
+  }; }
+function visLL(m) {
+  const to = m.getLatLng();
+  if (!m._glideOn || !m._gFrom) return to;
+  const k = Math.min(1, (performance.now() - m._gT0) / 1000);
+  return k >= 1 ? to : L.latLng(m._gFrom.lat + (to.lat - m._gFrom.lat) * k, m._gFrom.lng + (to.lng - m._gFrom.lng) * k);
+}
+GFX.visLL = visLL;
+let zooming = false;
+map.on('zoomstart', () => { zooming = true; mc.classList.add('gfx-nozoom'); });
+map.on('zoomend', () => setTimeout(() => { zooming = false; mc.classList.remove('gfx-nozoom'); for (const m of allMarkers) { m._gfxPos = null; m._tkLast = null; } }, 80));
+
+// ═══ particles (above the units): exhaust, dust, smoke, fire, muzzle blast, explosions ═══
+const FX = (() => {
+  const cv = document.createElement('canvas'); cv.id = 'fx-canvas'; mc.appendChild(cv);
+  const g = cv.getContext('2d'); let W = 0, H = 0, dpr = 1;
+  const resize = () => { dpr = Math.min(2, devicePixelRatio || 1); W = mc.clientWidth; H = mc.clientHeight; cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px'; };
+  resize(); map.on('resize', resize); window.addEventListener('resize', resize);
+  const r = GFX.rngOf(4242);
+  function cloud(rgb, n = 7) {                         // irregular soft puff
+    const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d');
+    for (let i = 0; i < n; i++) {
+      const cx = 48 + (r() - .5) * 34, cy = 48 + (r() - .5) * 34, rad = 16 + r() * 18;
+      const gr = x.createRadialGradient(cx, cy, 0, cx, cy, rad); gr.addColorStop(0, `rgba(${rgb},.8)`); gr.addColorStop(.55, `rgba(${rgb},.45)`); gr.addColorStop(1, `rgba(${rgb},0)`);
+      x.fillStyle = gr; x.fillRect(0, 0, 96, 96);
+    }
+    return c;
+  }
+  function glow(stops) { const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); stops.forEach(([o, col]) => gr.addColorStop(o, col)); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return c; }
+  const SPR = {
+    smoke: [cloud('96,98,100'), cloud('96,98,100'), cloud('96,98,100')], black: [cloud('30,28,26'), cloud('30,28,26'), cloud('38,34,30')],
+    dust: [cloud('156,138,102'), cloud('150,130,96'), cloud('160,142,108')],
+    fire: [glow([[0, 'rgba(255,245,200,1)'], [.25, 'rgba(255,190,60,.95)'], [.6, 'rgba(240,90,20,.55)'], [1, 'rgba(200,40,0,0)']])],
+    flash: [glow([[0, 'rgba(255,255,240,1)'], [.3, 'rgba(255,230,150,.9)'], [.7, 'rgba(255,150,40,.35)'], [1, 'rgba(255,120,0,0)']])],
+    spark: [glow([[0, 'rgba(255,255,230,1)'], [.4, 'rgba(255,200,90,.8)'], [1, 'rgba(255,140,20,0)']])],
+    debris: [glow([[0, 'rgba(28,24,18,1)'], [.7, 'rgba(28,24,18,.9)'], [1, 'rgba(28,24,18,0)']])],
+  };
+  const parts = [], WIND = [1.3, .6];
+  let raf = 0, hidden = false;
+  function frame(now) {
+    raf = 0;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    if (!hidden && parts.length) {
+      const k = Math.max(_ppmNow(), 1.1);
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i], age = (now - p.born) / 1000, t = age / p.life;
+        if (t >= 1) { parts.splice(i, 1); continue; }
+        const dr = p.drag ? (1 - Math.exp(-p.drag * age)) / p.drag : age;               // decelerating throw
+        const e = p.vx * dr + WIND[0] * (p.wind ?? 0) * age, n = p.vy * dr + WIND[1] * (p.wind ?? 0) * age;
+        const pt = map.latLngToContainerPoint(offLL(p.lat, p.lng, e, n));
+        const rad = Math.max(p.minPx ?? 1, (p.r0 + (p.r1 - p.r0) * (1 - (1 - t) * (1 - t))) * k);
+        if (pt.x < -rad || pt.y < -rad || pt.x > W + rad || pt.y > H + rad) continue;
+        g.globalAlpha = p.a0 * Math.min(1, t * (p.fadeIn ?? 8)) * Math.pow(1 - t, p.fade ?? 1.3);
+        g.globalCompositeOperation = p.add ? 'lighter' : 'source-over';
+        const img = SPR[p.t][p.v ?? 0];
+        if (p.rot) { g.save(); g.translate(pt.x, pt.y); g.rotate(p.rot + age * (p.spin ?? 0)); g.drawImage(img, -rad, -rad, rad * 2, rad * 2); g.restore(); }
+        else g.drawImage(img, pt.x - rad, pt.y - rad, rad * 2, rad * 2);
+      }
+      g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    }
+    if (parts.length) raf = requestAnimationFrame(frame);
+  }
+  const kick = () => { if (!raf) raf = requestAnimationFrame(frame); };
+  map.on('zoomstart', () => { hidden = true; cv.style.opacity = 0; });
+  map.on('zoomend', () => { hidden = false; cv.style.opacity = 1; kick(); });
+  map.on('move', kick);
+  function emit(p) {
+    if (parts.length > 1100) return;
+    p.born = performance.now(); if (p.v == null) p.v = (r() * SPR[p.t].length) | 0; if (p.rot === true) p.rot = r() * 6.28;
+    parts.push(p); kick();
+  }
+  return { emit, r, count: () => parts.length, draw: () => frame(performance.now()) };
+})();
+GFX.FX = FX;
+const rnd = FX.r;
+
+// ── effect recipes ──
+function explosion(ll, m, o = {}) {
+  const lat = ll.lat ?? ll[0], lng = ll.lng ?? ll[1];
+  if (m <= 1.6) {                                       // a hit on armour: sparks and a puff of dust
+    for (let i = 0; i < 9; i++) { const a = rnd() * 6.28, s = 6 + rnd() * 14; FX.emit({ t: 'spark', lat, lng, vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 5, r0: .14, r1: .05, a0: 1, life: .35 + rnd() * .25, add: true, minPx: 2 }); }
+    FX.emit({ t: 'flash', lat, lng, vx: 0, vy: 0, r0: .5, r1: 1.4, a0: .9, life: .12, add: true, minPx: 8 });
+    FX.emit({ t: 'dust', lat, lng, vx: 0, vy: 0, r0: .4, r1: 2.2, a0: .45, life: 1.8, wind: 1, rot: true, minPx: 5 });
+    return;
+  }
+  FX.emit({ t: 'flash', lat, lng, vx: 0, vy: 0, r0: m * .35, r1: m * .95, a0: 1, life: .16, add: true, minPx: 12 });
+  for (let i = 0; i < 4; i++) FX.emit({ t: 'fire', lat, lng, vx: (rnd() - .5) * m, vy: (rnd() - .5) * m, drag: 4, r0: m * .2, r1: m * .55, a0: .95, life: .35 + rnd() * .3, add: true, minPx: 6 });
+  const ns = Math.min(10, 4 + Math.round(m / 2));
+  for (let i = 0; i < ns; i++) { const a = rnd() * 6.28, s = rnd() * m * .5; FX.emit({ t: o.dirt === false ? 'black' : (rnd() < .55 ? 'black' : 'dust'), lat, lng, vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 1.2, r0: m * .25, r1: m * (.85 + rnd() * .6), a0: .6, life: 3.5 + rnd() * 3.5, wind: 1, rot: true, spin: (rnd() - .5) * .3, fadeIn: 6, minPx: 6 }); }
+  for (let i = 0; i < 9; i++) { const a = i / 9 * 6.28 + rnd() * .3, s = m * (1.4 + rnd()); FX.emit({ t: 'dust', lat, lng, vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 2.2, r0: m * .15, r1: m * .55, a0: .45, life: 2 + rnd(), wind: .6, rot: true, minPx: 4 }); }
+  for (let i = 0; i < Math.min(16, 6 + m); i++) { const a = rnd() * 6.28, s = m * (2 + rnd() * 4); FX.emit({ t: 'debris', lat, lng, vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 3, r0: .14 + rnd() * .1, r1: .1, a0: .95, life: .55 + rnd() * .4, fade: .4, minPx: 1.6 }); }
+}
+GFX.explosion = explosion;
+function muzzle(m, he) {
+  const el = m.getElement(); if (!el || el.style.display === 'none') return;
+  if (VEHICLE_GUN[m._role]) {
+    const M = GFX.model(m._role, m._side), ll = visLL(m), h = m._heading ?? 0, rel = ((m._turretHdg ?? h) - h) * D2R;
+    const [px, py] = M.geo.piv, b = M.geo.barrel, muz = py - b[1], bx = (b[0] + b[2]) / 2 - px;
+    const tx = bx * Math.cos(rel) + muz * Math.sin(rel), ty = bx * Math.sin(rel) - muz * Math.cos(rel);
+    const [lat, lng] = hullLL(ll, h, px + tx, py + ty), dir = (m._turretHdg ?? h) * D2R, fx = Math.sin(dir), fy = Math.cos(dir);
+    const big = m._role === 'tank';
+    FX.emit({ t: 'flash', lat, lng, vx: fx * 4, vy: fy * 4, r0: big ? .9 : .3, r1: big ? 2.4 : .75, a0: 1, life: big ? .11 : .06, add: true, minPx: big ? 9 : 4 });
+    for (let i = 0; i < (big ? 7 : 1); i++) { const sp = (big ? 5 : 2) + rnd() * 6, a = (rnd() - .5) * 1.4; FX.emit({ t: 'smoke', lat, lng, vx: (fx * Math.cos(a) - fy * Math.sin(a)) * sp, vy: (fy * Math.cos(a) + fx * Math.sin(a)) * sp, drag: 2, r0: big ? .6 : .2, r1: big ? 3.6 : 1.1, a0: big ? .5 : .3, life: big ? 2.6 + rnd() : 1, wind: 1, rot: true, minPx: 3 }); }
+    if (big) for (let i = 0; i < 6; i++) { const a = rnd() * 6.28; FX.emit({ t: 'dust', lat, lng, vx: Math.cos(a) * 5, vy: Math.sin(a) * 5, drag: 2.5, r0: 1, r1: 4.5, a0: .3, life: 3 + rnd(), wind: 1, rot: true, minPx: 4 }); }
+    const sm = el.firstElementChild; sm?.classList.remove('v-fire'); void sm?.offsetWidth; sm?.classList.add('v-fire');
+    return;
+  }
+  // towed gun / mortar: blast at the muzzle ahead of the crew
+  const ll = m.getLatLng(), h = (m._heading ?? m._idleHdg ?? 0), how = m._role === 'artillery';
+  const [lat, lng] = hullLL(ll, h, 0, how ? -4.6 : -1.6);
+  FX.emit({ t: 'flash', lat, lng, vx: 0, vy: 0, r0: how ? 1.2 : .4, r1: how ? 3.2 : 1.1, a0: 1, life: how ? .14 : .08, add: true, minPx: how ? 10 : 5 });
+  for (let i = 0; i < (how ? 10 : 3); i++) { const a = rnd() * 6.28, s = rnd() * (how ? 6 : 2); FX.emit({ t: how ? 'dust' : 'smoke', lat, lng, vx: Math.cos(a) * s, vy: Math.sin(a) * s, drag: 2, r0: how ? 1 : .3, r1: how ? 5 : 1.6, a0: .4, life: 3 + rnd() * 2, wind: 1, rot: true, minPx: 4 }); }
+}
+GFX.muzzle = muzzle;
+// every new projectile flashes the gun that fired it
+{ const push = Array.prototype.push;
+  flyingShells.push = function (...items) { for (const s of items) { try { if (s.unit && allMarkers.includes(s.unit)) muzzle(s.unit, s._isHE); } catch (e) {} } return push.apply(this, items); }; }
+// explosions: particle blast in metres (falls back to the flat flash when zoomed far out)
+{ const flat = showExplosion;
+  const toM = px => px <= 16 ? 1.4 : px <= 30 ? 2.6 : px <= 45 ? 4.5 : px <= 60 ? 7 : px <= 75 ? 4 : 11;
+  showExplosion = function (ll, sizePx) { if (map.getZoom() < 14) return flat(ll, sizePx); explosion(ll, toM(sizePx ?? 60)); }; }
+
+// ═══ ground track marks (under the units, every map style) ═══
+const TRK = { segs: [] };
+map.createPane('gfxGround'); Object.assign(map.getPane('gfxGround').style, { zIndex: 250, pointerEvents: 'none' });
+function drawSeg(g, coords, s) {
+  const z = coords.z, ox = coords.x * 256, oy = coords.y * 256;
+  const a = map.project(s.a, z), b = map.project(s.b, z);
+  const x0 = a.x - ox, y0 = a.y - oy, x1 = b.x - ox, y1 = b.y - oy;
+  if (Math.max(x0, x1) < -40 || Math.min(x0, x1) > 296 || Math.max(y0, y1) < -40 || Math.min(y0, y1) > 296) return;
+  const ppm = 1 / (40075016.686 * Math.cos(s.a[0] * D2R) / (256 * Math.pow(2, z)));
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy); if (len < .05) return;
+  const ux = dx / len, uy = dy / len, nx = -uy, ny = ux, w = Math.max(.9, s.w * ppm), half = s.g / 2 * ppm;
+  const A = s.k * Math.max(.35, 1 - (Date.now() - s.t) / 1.8e6);
+  g.lineCap = 'butt';
+  for (const sd of [-1, 1]) {
+    const ax = x0 + nx * half * sd, ay = y0 + ny * half * sd, bx = x1 + nx * half * sd, by = y1 + ny * half * sd;
+    g.lineWidth = w; g.strokeStyle = `rgba(48,36,22,${.34 * A})`; g.beginPath(); g.moveTo(ax - ux * .5, ay - uy * .5); g.lineTo(bx + ux * .5, by + uy * .5); g.stroke();
+    if (w < 3) continue;
+    g.lineWidth = Math.max(.7, w * .12); g.strokeStyle = `rgba(170,150,112,${.2 * A})`;                    // soil pushed up at the edges
+    for (const e of [-.55, .55]) { g.beginPath(); g.moveTo(ax + nx * w * e, ay + ny * w * e); g.lineTo(bx + nx * w * e, by + ny * w * e); g.stroke(); }
+    const pitch = (s.tyre ? .3 : .2) * ppm, n = Math.floor(len / pitch);
+    g.lineWidth = Math.max(.7, (s.tyre ? .05 : .07) * ppm); g.strokeStyle = `rgba(26,18,10,${.36 * A})`; g.beginPath();
+    for (let i = 0; i < n; i++) {
+      const t = (i + .5) / n, cx = ax + dx * t, cy = ay + dy * t;
+      if (s.tyre) { g.moveTo(cx + nx * w * .45 - ux * pitch * .35, cy + ny * w * .45 - uy * pitch * .35); g.lineTo(cx, cy); g.lineTo(cx - nx * w * .45 - ux * pitch * .35, cy - ny * w * .45 - uy * pitch * .35); }
+      else { g.moveTo(cx + nx * w * .46, cy + ny * w * .46); g.lineTo(cx - nx * w * .46, cy - ny * w * .46); }
+    }
+    g.stroke();
+  }
+}
+const TrackLayer = L.GridLayer.extend({
+  createTile(coords) {
+    const c = document.createElement('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
+    c.width = c.height = 256 * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr); c._g = g;
+    for (const s of TRK.segs) drawSeg(g, coords, s);
+    return c;
+  },
+});
+TRK.layer = new TrackLayer({ pane: 'gfxGround', minZoom: 14, maxZoom: 22, updateWhenZooming: false, keepBuffer: 1 }).addTo(map);
+function addSeg(s) {
+  TRK.segs.push(s); if (TRK.segs.length > 6000) TRK.segs.splice(0, 600);
+  for (const key in TRK.layer._tiles) { const t = TRK.layer._tiles[key]; if (t.el._g) drawSeg(t.el._g, t.coords, s); }
+}
+GFX.tracks = TRK;
+function groundAt(p) { if (typeof _roadNear === 'function' && _roadNear(p, 6)) return 'road'; return terrainAt(p); }
+
+// ═══ wrecks ═══
+const wrecks = [];
+function makeWreck(o) {
+  const A = GFX.art(o.role, o.side === 'red' ? 'red' : 'blue'), M = A.M, B = M.B, r = GFX.rngOf(((o.lat * 1e6) ^ (o.lng * 1e6)) | 0);
+  const [px, py] = M.geo.piv;
+  let tl = B / 2 + px - M.R, tt = B / 2 + py - M.R, rot = ((o.tur ?? o.hdg) - o.hdg);
+  if (o.cook) { const d = 3 + r() * 5, a = r() * 6.28; tl += Math.cos(a) * d; tt += Math.sin(a) * d; rot = r() * 360; }   // ammunition cook-off throws the turret
+  const ring = o.cook ? `<div class="v-ring" style="left:${pc(B / 2 + px - 1.05, B)};top:${pc(B / 2 + py - 1.05, B)};width:${pc(2.1, B)};height:${pc(2.1, B)}"></div>` : '';
+  const html = `<div class="soldier-marker u-veh v-wreck" style="--B:${B}"><div class="v-art"><div class="veh-hdg" style="transform:rotate(${o.hdg}deg)">`
+    + `<img class="v-hull" alt="" src="${A.wHull}" style="left:${pc(B / 2 - A.hw / 2, B)};top:${pc(B / 2 - A.hh / 2, B)};width:${pc(A.hw, B)};height:${pc(A.hh, B)}">${ring}`
+    + `<div class="veh-gun" style="left:${pc(tl, B)};top:${pc(tt, B)};width:${pc(M.R * 2, B)};height:${pc(M.R * 2, B)};transform:rotate(${rot}deg)"><img alt="" src="${A.wTur}"></div></div></div></div>`;
+  const mk = L.marker([o.lat, o.lng], { icon: L.divIcon({ className: '', html, iconSize: [0, 0], iconAnchor: [0, 0] }), interactive: false, keyboard: false, zIndexOffset: -2500 }).addTo(map);
+  wrecks.push({ mk, lat: o.lat, lng: o.lng, M, hdg: o.hdg, born: Date.now(), cook: o.cook });
+  if (wrecks.length > 60) map.removeLayer(wrecks.shift().mk);
+  explosion(L.latLng(o.lat, o.lng), o.cook ? 9 : 5);
+}
+function snapVeh(m) {
+  const el = m?.getElement?.(); if (!m || !VEHICLE_GUN[m._role]) return null;
+  const vis = m._side === userSide || _adminAuthed || (el && el.style.display !== 'none');
+  if (!vis) return null;
+  const ll = visLL(m);
+  return { lat: ll.lat, lng: ll.lng, hdg: m._heading ?? 0, tur: m._turretHdg, role: m._role, side: m._side, cook: !!m._cookoff };
+}
+GFX.wreckOf = m => { const s = snapVeh(m); if (s) makeWreck(s); };
+{ const base = damageUnit;
+  damageUnit = function (marker, cas) { const s = snapVeh(marker); const dead = base.apply(this, arguments); if (dead && s) { s.cook = s.cook || !!marker._cookoff; makeWreck(s); } return dead; }; }
+
+// ═══ per-tick animation: glide, walk / fire states, exhaust, dust, track marks, fires, trucks ═══
+let lastTick = performance.now();
+function tick() {
+  const now = performance.now(), dt = Math.max(.05, Math.min(1, (now - lastTick) / 1000)); lastTick = now;
+  if (zooming || (!userSide && !_adminAuthed)) return;
+  const z = map.getZoom(), fxOn = z >= 15, view = map.getBounds().pad(.2), dnow = Date.now();
+  const firing = new Set(); for (const [atk, f] of activeFights) { firing.add(atk); if (f?.defender) firing.add(f.defender); }
+  for (const m of allMarkers) {
+    const el = m.getElement(); if (!el) continue;
+    if (movingMarkers.has(m) && manualCtl?.unit !== m) m._glideUntil = now + 1250;
+    const gl = (m._glideUntil ?? 0) > now; if (gl !== !!m._glideOn) { el.classList.toggle('u-glide', gl); m._glideOn = gl; }
+    if (el.style.display === 'none') { m._gfxPos = null; m._tkLast = null; continue; }
+    const ll = m.getLatLng(), sm = el.firstElementChild;
+    if (!VEHICLE_GUN[m._role]) {
+      const lp = m._gfxLog; if (lp && (lp.lat !== ll.lat || lp.lng !== ll.lng)) m._walkUntil = now + 1150; m._gfxLog = ll;
+      sm?.classList.toggle('u-moving', (m._walkUntil ?? 0) > now || gl);
+      sm?.classList.toggle('u-firing', firing.has(m) || (manualCtl?.unit === m && dnow - (manualCtl.lastFire ?? 0) < 700));
+      continue;
+    }
+    if (!view.contains(ll)) { m._gfxPos = null; m._tkLast = null; continue; }
+    const M = GFX.model(m._role, m._side), vp = visLL(m), prev = m._gfxPos; m._gfxPos = vp;
+    let spd = prev ? segMeters([prev.lat, prev.lng], [vp.lat, vp.lng]) / dt : 0;
+    if (spd > 40) spd = 0;
+    if (manualCtl?.unit === m) spd = Math.abs(manualCtl.v ?? 0);
+    const h = m._heading ?? 0;
+    // track marks
+    const last = m._tkLast;
+    if (!last) m._tkLast = vp;
+    else {
+      const d = segMeters([last.lat, last.lng], [vp.lat, vp.lng]);
+      if (d > 45) m._tkLast = vp;
+      else if (d >= 1.1) {
+        const gnd = groundAt([vp.lat, vp.lng]);
+        if (gnd !== 'forest' && !waterAt([vp.lat, vp.lng])) addSeg({ a: [last.lat, last.lng], b: [vp.lat, vp.lng], w: M.trackW, g: M.gauge, tyre: !M.tracked, k: gnd === 'road' ? .45 : gnd === 'urban' ? .55 : 1, t: dnow });
+        m._tkLast = vp; m._gnd = gnd;
+      }
+    }
+    if (!fxOn) continue;
+    // diesel exhaust: a haze at idle, thick when moving (thicker still under throttle in manual)
+    const acc = manualCtl?.unit === m && manualCtl.drive === 'accelerating';
+    if (spd > .3 || rnd() < .35) for (const [ex, ey, dx, dy] of M.exhaust) {
+      const [lat, lng] = hullLL(vp, h, ex, ey), [ve, vn] = hullVec(dx, dy, h);
+      FX.emit({ t: acc ? 'black' : 'smoke', lat, lng, vx: ve * 1.6, vy: vn * 1.6, drag: 1, r0: .2, r1: spd > .3 ? 1.6 : .8, a0: acc ? .4 : spd > .3 ? .26 : .14, life: 1.6 + rnd(), wind: 1, rot: true, minPx: 2 });
+    }
+    // dust thrown up by tracks / wheels off the road
+    if (spd > 2 && m._gnd !== 'road' && m._gnd !== 'urban') {
+      for (const sx of [-1, 1]) {
+        if (rnd() > .75) continue;
+        const [lat, lng] = hullLL(vp, h, sx * M.gauge / 2, M.L / 2 + .3);
+        FX.emit({ t: 'dust', lat, lng, vx: (rnd() - .5) * 1.5, vy: (rnd() - .5) * 1.5, r0: .6, r1: 2.2 + spd * .18, a0: Math.min(.42, .14 + spd * .02), life: 2.2 + rnd() * 1.5, wind: 1, rot: true, minPx: 3 });
+      }
+    }
+    // burning vehicle: flames on the deck, a column of black smoke
+    if (m._fire) burnFx(vp, M, h, 1);
+  }
+  for (const w of wrecks) {
+    const age = (dnow - w.born) / 1000;
+    if (age > 420 || !fxOn || !view.contains([w.lat, w.lng])) continue;
+    burnFx(L.latLng(w.lat, w.lng), w.M, w.hdg, age < 120 ? 1 : age < 300 ? .45 : .2, age >= 120);
+  }
+  // supply trucks: face the way they drive, glide, kick up dust
+  for (const m of allMarkers) {
+    const cv = m._supply?.convoyMarker, el = cv?.getElement(); if (!el) continue;
+    const p = cv.getLatLng(), lp = cv._gfxLast; cv._gfxLast = p;
+    if (lp && (lp.lat !== p.lat || lp.lng !== p.lng)) {
+      cv._hd = GFX.cont(cv._hd, bearingDeg([lp.lat, lp.lng], [p.lat, p.lng])); cv._glideUntil = now + 1250;
+      const hd = el.querySelector('.veh-hdg'); if (hd) hd.style.transform = `rotate(${cv._hd}deg)`;
+      if (fxOn && view.contains(p) && rnd() < .6) FX.emit({ t: 'dust', lat: p.lat, lng: p.lng, vx: 0, vy: 0, r0: .8, r1: 3, a0: .22, life: 2.5, wind: 1, rot: true, minPx: 3 });
+    }
+    const gl = (cv._glideUntil ?? 0) > now; if (gl !== !!cv._glideOn) { el.classList.toggle('u-glide', gl); cv._glideOn = gl; }
+  }
+}
+function burnFx(ll, M, h, k, smokeOnly) {
+  if (!smokeOnly) for (let i = 0; i < 2; i++) {
+    const [lat, lng] = hullLL(ll, h, (rnd() - .5) * M.W * .6, (rnd() - .3) * M.L * .5);
+    FX.emit({ t: 'fire', lat, lng, vx: 0, vy: 0, r0: .5 * k, r1: 1.1 * k, a0: .85, life: .45 + rnd() * .3, add: true, minPx: 3 });
+  }
+  if (rnd() < .5 + k * .4) FX.emit({ t: 'black', lat: ll.lat ?? ll[0], lng: ll.lng ?? ll[1], vx: (rnd() - .5), vy: (rnd() - .5), r0: .8 * k + .3, r1: 6 * k + 1.5, a0: .5 * Math.max(.4, k), life: 6 + rnd() * 4, wind: 1.4, rot: true, spin: .1, fadeIn: 5, minPx: 4 });
+}
+setInterval(tick, 200);
+// build the sprites while the login screen is up (one per idle slot, ~70 ms each), not at login
+{ const jobs = [];
+  for (const side of ['red', 'blue']) for (const role of ['tank', 'ifv', 'apc']) jobs.push(() => GFX.art(role, side));
+  jobs.push(() => GFX.sheet('blue'), () => GFX.sheet('red'), () => ['mortar', 'crate', 'howitzer', 'truck-red', 'truck-blue'].forEach(n => GFX.eqArt(n)));
+  const next = () => { const j = jobs.shift(); if (!j) return; try { j(); } catch (e) { console.warn('GFX prebuild', e); } setTimeout(next, 30); };
+  setTimeout(next, 400); }
+// the casualty box steps aside while a unit panel is open
+{ const up = document.getElementById('unit-panel');
+  if (up) new MutationObserver(() => document.body.classList.toggle('panel-open', up.style.display === 'flex' || up.style.display === 'block'))
+    .observe(up, { attributes: true, attributeFilter: ['style'] }); }
+})();
+
 </script>
 </body>
 </html>
