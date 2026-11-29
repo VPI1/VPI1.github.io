@@ -1361,8 +1361,10 @@ function _unitBody(side, count, role, mangalHp, ghost, kits) {
   const xs = pos.map(p => Math.abs(p[0])), ys = pos.map(p => Math.abs(p[1]));
   const gw = 2 * Math.max(.6, ...xs) + (role === 'artillery' ? .6 : 0);
   const gh = Math.max(2 * Math.max(.6, ...ys) + (eq ? .4 : 0), role === 'artillery' ? 3.4 : role === 'mortar' ? 2.4 : 0);
-  const badge = _DBADGE[role] && !ghost ? `<div class="u-dbadge" style="background:${_DBADGE[role].bg}">${_DBADGE[role].svg}</div>` : '';
-  const figs = pos.map(([x, y], i) => `<div class="u-f" style="--x:${x};--y:${y};--r:${_ROT[i]}deg">${GFX.fig(side, kindOf(i))}${badge}</div>`).join('');
+  // drone crews: each figure carries the mark of its job (pilot / navigator or observer / engineer or technician)
+  const badgeOf = i => { if (!_DBADGE[role] || ghost) return ''; const B = (kits && window.CREW_BADGE?.[kits[i]]) || _DBADGE[role];
+    return `<div class="u-dbadge${B.t ? ' u-crew' : ''}" style="background:${B.bg}"${B.t ? ` title="${B.t}"` : ''}>${B.svg}</div>`; };
+  const figs = pos.map(([x, y], i) => `<div class="u-f" style="--x:${x};--y:${y};--r:${_ROT[i]}deg">${GFX.fig(side, kindOf(i))}${badgeOf(i)}</div>`).join('');
   return { cls: 'u-grp', style: `--gw:${gw.toFixed(2)};--gh:${gh.toFixed(2)}`, html: `<div class="u-form">${eq}${figs}</div>` };
 }
 
@@ -2425,12 +2427,12 @@ function enterSuppressMode(unit) {
   const rangeKm = unitRangeM(unit) / 1000;
   enterCombatMode('suppress', unit, rangeKm, '#ff5722');
   const now = Date.now();
-  const enemies = findEnemiesInRange(unit, rangeKm).filter(e => e._spottedUntil > now);
+  const enemies = findEnemiesInRange(unit, 40).filter(e => e._spottedUntil > now);
   enemies.forEach(enemy => {
     const h = (e) => { L.DomEvent.stopPropagation(e); executeSuppression(unit, enemy); };
     enemy.on('click', h); combatTargetHandlers.push({ m: enemy, h });
   });
-  setStatus(`Suppress: click spotted enemy within ${unitRangeM(unit)}m (${enemies.length} visible) — Esc to cancel`);
+  setStatus(`Suppress: click a spotted enemy (${enemies.length}) — effective range ${unitRangeM(unit)} m — Esc to cancel`);
   closePanel();
 }
 function spawnSuppressTracers(attacker, target) {
@@ -2526,9 +2528,7 @@ function executeHEFire(attacker, latlng, opts = {}) {
     if (!(opts.aimed && attacker._role !== 'tank')) showToast(`Still reloading — ${Math.ceil((attacker._reloadingUntil - Date.now()) / 1000)}s`, '#ffd54f');
     return;
   }
-  if (opts.aimed && segMeters(markerPos(attacker), [latlng.lat, latlng.lng]) > (_gun?.rangeM ?? unitRangeM(attacker)) * 1.25) {
-    showToast(`Out of range — ${_gun?.label ?? 'gun'} ${_gun?.rangeM ?? unitRangeM(attacker)} m`, '#ef5350'); return;
-  }
+  // (no maximum range: past the gun's effective range the rounds simply spread wider)
   attacker._ammo = Math.max(0, attacker._ammo - 1);
   if (_gun?.reloadMs) attacker._reloadingUntil = Date.now() + _gun.reloadMs * (_gun ? vehReloadMult(attacker) : 1);
   const _isAP = (attacker._ammoType ?? 'AP') === 'AP';
@@ -2558,7 +2558,7 @@ function executeHEFire(attacker, latlng, opts = {}) {
     if (_ob) { pt = _ob; _blocked = true; }
     else {
       for (const t of allMarkers) {
-        if (t === attacker || t._side === attacker._side || !VEHICLE_ARMOR[t._role] || segMeters(markerPos(t), pt) > 14) continue;
+        if (t === attacker || !VEHICLE_ARMOR[t._role] || segMeters(markerPos(t), pt) > 14) continue;
         const h = vehHitTest(t, L.latLng(pt), L.latLng(_from));
         if (h && (!_aimHit || h.range < _aimHit.h.range)) _aimHit = { t, h };
       }
@@ -2595,8 +2595,9 @@ function executeHEFire(attacker, latlng, opts = {}) {
     if (_aimHit && (opts.feedback === true || opts.feedback === 'hits')) _fireToast(_fb.msg, _fb.col);   // hits only, never a 'miss' popup
   }
   for (const tgt of [...allMarkers]) {
-    if (tgt._side === attacker._side) continue;
+    if (tgt === attacker) continue;                                   // friendly fire: anyone the round lands among
     const dist = segMeters(markerPos(tgt), pt);
+    if (tgt._side === attacker._side && (dist <= splashR || tgt === _aimHit?.t) && window.friendlyFire) friendlyFire(attacker, tgt, _gun?.label ?? 'fire');
     if (VEHICLE_ARMOR[tgt._role] && opts.aimed) {
       // the aimed round was resolved above; HE landing next to a light vehicle still throws fragments
       if (tgt !== _aimHit?.t && !_isAP && dist <= splashR) {
@@ -4129,7 +4130,7 @@ function applySupply(unit) {
     if (dp) {
       const spawnPos = dp.marker.getLatLng();
       const spawnCount = (role === 'infantry') ? 4 : 1;
-      const newUnit = createMarker([spawnPos.lat, spawnPos.lng], unit._side, spawnCount, role);
+      const newUnit = createMarker(VEHICLE_ARMOR[role] && window.vehSpawnSpot ? vehSpawnSpot([spawnPos.lat, spawnPos.lng]) : [spawnPos.lat, spawnPos.lng], unit._side, spawnCount, role);
       const roleLabel = ROLES[role]?.label ?? role;
       unitLog(newUnit, `${roleLabel} unit spawned at ${dp.role === 'all' ? 'general' : dp.role} deployment point`);
       showToast(`New ${roleLabel} unit spawned at deployment point!`, '#66bb6a');
@@ -4194,7 +4195,7 @@ function fightTick(attacker, defender) {
   // drone crew ground combat — reduced training vs infantry (50% effectiveness)
   // woods between the two take some of the fire (the more trees, the more)
   const accuracy = (typeof treeScreen === 'function' ? treeScreen(markerPos(attacker), markerPos(defender), VEHICLE_GUN[attacker._role] ? (attacker._role === 'tank' ? 'tankHE' : 'acHE') : 'rifle') : 1) *
-    Math.max(0.08, (1 - Math.pow(distM / maxRange, 0.7) * 0.85) * groundVisibilityFactor) *
+    Math.max(distM > maxRange ? 0.08 * Math.pow(maxRange / distM, 2) : 0.08, (1 - Math.pow(distM / maxRange, 0.7) * 0.85) * groundVisibilityFactor) *
     ((attacker._role === 'fpv' || attacker._role === 'mavic') ? 0.5 : 1.0);
   // inconclusive chance: 15% at close range → 60% at max range
   const inconclusiveChance = 0.15 + (1 - accuracy) * 0.55;
@@ -4442,10 +4443,10 @@ function doInfantryAttack(attacker) {
   const rangeKm = (attacker._role === 'fpv' || attacker._role === 'mavic')
     ? 0.8 // drone crew rifle range
     : unitRangeM(attacker) / 1000;
-  const enemies = findEnemiesInRange(attacker, rangeKm)
+  const enemies = findEnemiesInRange(attacker, 40)              // any spotted enemy — accuracy falls off with distance
     .filter(e => e._spottedUntil > Date.now())
     .sort((a,b) => segMeters(markerPos(attacker), markerPos(a)) - segMeters(markerPos(attacker), markerPos(b)));
-  if (!enemies.length || attacker._ammo <= 0) { showToast('No spotted enemies in range or no ammo.', '#888'); return; }
+  if (!enemies.length || attacker._ammo <= 0) { showToast('No spotted enemies or no ammo.', '#888'); return; }
   if (enemies.length === 1) {
     startFight(attacker, enemies[0]);
     return;
@@ -4456,7 +4457,7 @@ function doInfantryAttack(attacker) {
     const h = (e) => { L.DomEvent.stopPropagation(e); startFight(attacker, enemy); exitCombatMode(); };
     enemy.on('click', h); combatTargetHandlers.push({ m: enemy, h });
   });
-  setStatus(`Attack: click target within ${Math.round(rangeKm*1000)}m (${enemies.length} spotted) — Esc to cancel`);
+  setStatus(`Attack: click a spotted target (${enemies.length}) — effective range ${Math.round(rangeKm*1000)} m, further is less accurate — Esc to cancel`);
   closePanel();
 }
 
@@ -5031,10 +5032,11 @@ function fpvDroneIcon(bearing) {
 // Step 1: pilot presses launch → drone prep starts (8s)
 function enterFPVStrike(pilot) {
   if (pilot._drones <= 0 || pilot._fpvReadyAt > 0 || pilot._fpvCooldownUntil > Date.now()) return;
-  pilot._fpvReadyAt = Date.now() + 8000 / TIME_SCALE;
-  unitLog(pilot, `FPV prep started — ${pilot._drones} drone${pilot._drones!==1?'s':''} remaining`);
+  const _prep = window.fpvPrepMs ? fpvPrepMs(pilot) : 8000;
+  pilot._fpvReadyAt = Date.now() + _prep / TIME_SCALE;
+  unitLog(pilot, `FPV prep started (${Math.round(_prep / 1000)} s) — ${pilot._drones} drone${pilot._drones!==1?'s':''} remaining`);
   showFPVHorizon(pilot); // show immediately during prep — stays until target selected
-  setStatus('FPV preparing drone… 8s — Esc to abort');
+  setStatus(`FPV preparing drone… ${Math.round(_prep / 1000)} s — Esc to abort`);
   closePanel();
 }
 
@@ -5087,6 +5089,7 @@ function executeFPVStrike(pilot, target) {
   showToast(`FPV drone launched! ETA ${fmtETA(etaSec)}`, '#ffa726');
   const _fpvFbKey = _fbPushFpvEvent(fromPos, toPos);
   flyingFPVs.push({ droneMarker, pilot, target, lat: fromPos[0], lng: fromPos[1], dstLat: toPos[0], dstLng: toPos[1], fbEventKey: _fpvFbKey });
+  if (window.fpvCrashP && Math.random() < fpvCrashP(pilot)) flyingFPVs[flyingFPVs.length - 1].crashLeft = distM * (.2 + Math.random() * .7);
 }
 
 // Broadcast an FPV launch so other clients can animate it; the event is short-lived
@@ -5119,6 +5122,7 @@ function executeFPVPointStrike(pilot, latlng) {
     .addTo(map).bindTooltip(`ETA ${fmtETA(etaSec)}`, { permanent: true, className: 'fpv-eta-tip', direction: 'right', offset: [8,0] });
   const _fpvFbKey = _fbPushFpvEvent(fromPos, toPos);
   flyingFPVs.push({ droneMarker, pilot, target: null, lat: fromPos[0], lng: fromPos[1], dstLat: latlng.lat, dstLng: latlng.lng, fbEventKey: _fpvFbKey });
+  if (window.fpvCrashP && Math.random() < fpvCrashP(pilot)) flyingFPVs[flyingFPVs.length - 1].crashLeft = distM * (.2 + Math.random() * .7);
   unitLog(pilot, `FPV point strike launched · ETA ${fmtETA(etaSec)} · ${fmtDist(distM)}`);
   showToast(`FPV launched to map point! ETA ${fmtETA(etaSec)}`, '#ffa726');
   fbSyncUnit(pilot); saveState();
@@ -5331,9 +5335,9 @@ function applyFPVImpact(pilot, target, intercepted, opts = {}) {
     let from = opts.from;
     if (!from) {
       const back = ((target._heading ?? 0) + 180 + (Math.random() - .5) * 140) % 360, rad = back * Math.PI / 180;
-      from = Math.random() < .55 ? [impactPos[0] + Math.cos(rad) * .0005, impactPos[1] + Math.sin(rad) * .0007] : (pilot ? markerPos(pilot) : impactPos);
+      from = Math.random() < .55 * (window.fpvTopMul ? fpvTopMul(pilot) : 1) ? [impactPos[0] + Math.cos(rad) * .0005, impactPos[1] + Math.sin(rad) * .0007] : (pilot ? markerPos(pilot) : impactPos);
     }
-    const top = opts.top ?? Math.random() < (target._immobilized ? 0.55 : 0.35);
+    const top = opts.top ?? Math.random() < (target._immobilized ? 0.55 : 0.35) * (window.fpvTopMul ? fpvTopMul(pilot) : 1);
     const res = resolveVehicleHit(target, 'fpv', from, { top });
     const destroyed = applyVehicleHit(target, res, pilot);
     if (destroyed) showToast(`${ROLES[target._role]?.label ?? 'Vehicle'} DESTROYED!`, '#ef5350');
@@ -5351,10 +5355,21 @@ function applyFPVImpact(pilot, target, intercepted, opts = {}) {
     ? 0.18 + (_fpvFl >= 3 ? 0.04 : _fpvFl >= 1 ? 0.02 : 0)
     : _fpvTerrain === 'urban' ? 0.08
     : 0;
-  const _fpvTotalMiss = 0.04 + _fpvTerrainMiss; // buffed: base 4%, forest 18-22%, urban 8%
+  // who is flying and whether the navigator is there to correct the run (base 4% for the pilot, forest 18-22%, urban 8%)
+  const _fpvTotalMiss = window.fpvMiss ? fpvMiss(pilot, _fpvTerrain, _fpvTerrainMiss) : 0.04 + _fpvTerrainMiss;
   if (Math.random() < _fpvTotalMiss) {
     const _missReason = _fpvTerrain === 'forest' ? 'foliage/canopy deflected' : _fpvTerrain === 'urban' ? 'building geometry deflected' : 'guidance error';
     unitLog(pilot, `FPV missed — ${_missReason}, no casualties`);
+    if (allMarkers.includes(pilot)) renderPanel();
+    return;
+  }
+  // no navigator to talk the pilot in: some runs go in wide — fragments and suppression instead of a direct hit
+  if (window.fpvWide && fpvWide(pilot, _fpvTerrain)) {
+    const _wd = 6 + Math.random() * 9;
+    target._suppressedUntil = Math.max(target._suppressedUntil || 0, Date.now() + 15000 / TIME_SCALE);
+    const _wc = Math.random() < .35 ? 1 : 0;
+    unitLog(pilot, `FPV went in wide (${Math.round(_wd)} m off) — no navigator to correct the run${_wc ? ' · fragments −1' : ''}`);
+    if (_wc && !damageUnit(target, 1)) fbSyncAnyUnit(target);
     if (allMarkers.includes(pilot)) renderPanel();
     return;
   }
@@ -5724,9 +5739,9 @@ setInterval(() => {
           if (mis.scanCircle) map.removeLayer(mis.scanCircle);
           m._mavicBattery = Math.max(0, m._mavicBattery - (mis.returnBatt ?? 0));
           if (m._autoBatterySwap) { m._mavicBattery = 100; } // instant swap
-          m._mavicCooldownUntil = now_m + (m._autoBatterySwap ? 5000 : 60000) / TIME_SCALE;
+          m._mavicCooldownUntil = now_m + (m._autoBatterySwap ? 5000 : 60000) * (window.techMul ? techMul(m) : 1) / TIME_SCALE;
           // _lastScanTarget was saved when scanning started — do NOT overwrite with home position here
-          if (m._continuousRecon) m._nextReconAt = now_m + (m._autoBatterySwap ? 8000 : 65000) / TIME_SCALE;
+          if (m._continuousRecon) m._nextReconAt = now_m + (m._autoBatterySwap ? 8000 : 65000) * (window.techMul ? techMul(m) : 1) / TIME_SCALE;
           m._mavicMission = null;
           unitLog(m, `Mavic returned — battery ${Math.round(m._mavicBattery)}%${m._autoBatterySwap?' (swapped→100%)':''}`);
           showToast(`Mavic returned — ${Math.round(m._mavicBattery)}% battery left`, '#26c6da');
@@ -5778,12 +5793,13 @@ setInterval(() => {
         } else {
           p = mavicSpotProb(cPos, ePos, e) * _aorFactor;
         }
-        if (p > 0 && Math.random() < p * 0.1) { // scale: p is per-second; tick is 0.1s
+        if (p > 0 && Math.random() < p * 0.1 * (window.mavicEye ? mavicEye(m) : 1)) { // scale: p is per-second; tick is 0.1s; the observer finds most
           const wasSpotted = (e._spottedUntil ?? 0) > now_m;
           e._spottedUntil = Math.max(e._spottedUntil ?? 0, now_m + spotDur);
           // Alert artillery on first detection of each unit (not re-detections)
           if (!wasSpotted && m._conds?.alertArt && m._side === userSide) {
-            m._pendingArtAlert = markerPos(e);
+            { const _ep = markerPos(e), _er = window.mavicFixErr ? mavicFixErr(m) : 0, _ea = Math.random() * 6.283;   // no observer: a rougher fix
+              m._pendingArtAlert = _er ? [_ep[0] + Math.cos(_ea) * _er / 111320, _ep[1] + Math.sin(_ea) * _er / (111320 * Math.cos(_ep[0] * Math.PI / 180))] : _ep; }
           }
         }
       });
@@ -5824,6 +5840,12 @@ setInterval(() => {
     const step = FPV_SPD * 0.1;
     if (d.target && allMarkers.includes(d.target)) { const _tp = markerPos(d.target); d.dstLat = _tp[0]; d.dstLng = _tp[1]; }
     const dist = segMeters([d.lat, d.lng], [d.dstLat, d.dstLng]);
+    if (d.crashLeft != null && (d.crashLeft -= step) <= 0) {          // flown into the ground / a wire / lost the picture
+      map.removeLayer(d.droneMarker); flyingFPVs.splice(i, 1);
+      showExplosion(L.latLng(d.lat, d.lng), 20);
+      if (d.pilot) { unitLog(d.pilot, 'FPV lost on the way in — crashed'); if (d.pilot._side === userSide) showToast('FPV crashed on the way in', '#ffa726'); }
+      continue;
+    }
 
     // Infantry intercept check — once per second (every 10 ticks)
     d._ticks = (d._ticks || 0) + 1;
@@ -5864,7 +5886,8 @@ setInterval(() => {
           showCrater(L.latLng(d.dstLat, d.dstLng), 'fpv');
           const _psSide = d.pilot?._side === 'blue' ? 'red' : 'blue';
           for (const _pm of [...allMarkers]) {
-            if (_pm._side !== _psSide) continue;
+            if (_pm === d.pilot) continue;                       // friendly fire: the blast doesn't ask whose men they are
+            if (_pm._side !== _psSide && segMeters(markerPos(_pm), [d.dstLat, d.dstLng]) <= 45 && window.friendlyFire && d.pilot) friendlyFire(d.pilot, _pm, 'FPV');
             const _pd = segMeters(markerPos(_pm), [d.dstLat, d.dstLng]);
             if (VEHICLE_ARMOR[_pm._role]) { if (_pd <= 4) applyVehicleHit(_pm, resolveVehicleHit(_pm, 'fpv', d.pilot ? markerPos(d.pilot) : [d.lat, d.lng], { top: Math.random() < .4 }), d.pilot); }
             else if (_pd <= 45 && !damageUnit(_pm, 1 + Math.floor(Math.random() * 2))) fbSyncAnyUnit(_pm);
@@ -6367,7 +6390,7 @@ map.on('mousedown', (e) => {
   if (manualCtl) return;
   if (combatMode === 'burst-fire' && combatActor) {
     const _bfRangeM = segMeters(markerPos(combatActor), [e.latlng.lat, e.latlng.lng]);
-    if (_bfRangeM > unitRangeM(combatActor)) { showToast('Out of range!', '#ef5350'); return; }
+    // (no maximum range)
     window._burstFirePos = e.latlng;
     map.dragging.disable();
     function _doBurst() {
@@ -7043,6 +7066,7 @@ function createMarker(pt, side, count, role = '') {
   const _baseSetIcon = m.setIcon;
   m.setIcon = function (icon) {
     if (this._role === 'infantry' && this._soldiers?.length) icon = soldierIcon(this._side, this._count, this._role, this._mangalHp ?? null, _unitKits(this));
+    else if ((this._role === 'fpv' || this._role === 'mavic') && this._soldiers?.length && window.crewKits) icon = soldierIcon(this._side, this._count, this._role, null, crewKits(this));
     _baseSetIcon.call(this, icon); _restoreUnitDom(this); return this;
   };
   m._side = side; m._count = count; m._role = role;
@@ -7075,7 +7099,7 @@ function createMarker(pt, side, count, role = '') {
   else if (role === 'mortar')    { m._maxAmmo = 8; m._ammo = 5 + Math.floor(Math.random() * 4); }
   else if (role === 'fpv') {
     m._drones = 3 + Math.floor(Math.random() * 3); m._maxDrones = FPV_MAX_DRONES;
-    m._soldiers = [mkSoldier('fpv_pilot',0), mkSoldier('fpv_spotter',1), mkSoldier('fpv_driver',2)];
+    m._soldiers = [mkSoldier('fpv_pilot',0), mkSoldier('fpv_navigator',1), mkSoldier('fpv_engineer',2)];
     m._count = 3;
     m._ammo    = m._soldiers.reduce((s, sol) => s + sol.ammo, 0);
     m._maxAmmo = m._soldiers.reduce((s, sol) => s + sol.ammo, 0);
@@ -7639,7 +7663,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-28-WORLD14';
+const VERSION = '2026-11-29-CREW15';
   const GLOBAL_RESET_TS = 1795874315875; window.GLOBAL_RESET_TS_V = GLOBAL_RESET_TS; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -7799,7 +7823,7 @@ function tdpSpawn(dp, now) {
   } else {
     // Spawn slightly above (north of) TDP so unit icon is clickable
     const spawnPos = [dpPos[0] + 0.00072, dpPos[1]]; // ~80 m north
-    const m = createMarker(spawnPos, dp.side, spawnCount, dp.role);
+    const m = createMarker(VEHICLE_ARMOR[dp.role] && window.vehSpawnSpot ? vehSpawnSpot(spawnPos) : spawnPos, dp.side, spawnCount, dp.role);
     if (dp.moveRoute?.length >= 2) {
       assignRoute(m, dp.moveRoute);
     }
@@ -8430,7 +8454,7 @@ async function main() {
           if (allMarkers.some(m => m._side === side && m._role === vRole)) continue;
           const _ep = [_alat + (Math.random()-0.5)*0.005,
                        _alng + (Math.random()-0.5)*0.005];
-          createMarker(_ep, side, 1, vRole);
+          createMarker(window.vehSpawnSpot ? vehSpawnSpot(_ep) : _ep, side, 1, vRole);
           console.log('[CDM] ensureVehicles spawned', vRole, side, _ep);
         }
       }
@@ -8653,7 +8677,7 @@ async function main() {
                 && !occupied.some(o => dist2(_p, o) < 0.000004)) vPt = _p;
           }
         }
-        if (vPt) { markOccupied(vPt, vRole, northSide); createMarker(vPt, side, 1, vRole); }
+        if (vPt) { if (window.vehSpawnSpot) vPt = vehSpawnSpot(vPt); markOccupied(vPt, vRole, northSide); createMarker(vPt, side, 1, vRole); }
       }
     }
 
@@ -8670,7 +8694,7 @@ async function main() {
     _spawnUidCounter = 0;                       // same ids as the seeded spawn, so every client agrees on them
     for (let _ci = 0; _ci < _scData.length; _ci++) {
       const _cu = _scData[_ci];
-      createMarker(_cu.pos, _cu.side, _cu.count, _cu.role);
+      createMarker(VEHICLE_ARMOR[_cu.role] && window.vehSpawnSpot ? vehSpawnSpot(_cu.pos) : _cu.pos, _cu.side, _cu.count, _cu.role);
       if (_ci % 10 === 9) {
         document.getElementById('loading-text').textContent =
           'Restoring units… (' + (_ci + 1) + '/' + _scData.length + ')';
@@ -9332,15 +9356,10 @@ async function droneStartAntenna(m) {
   const latlng = m.getLatLng();
   const terrain = await droneDetectTerrain(latlng);
   // Height: Ukrainian village house roofline ≈ 6–7m; tree ≈ 15m; open field tripod ≈ 2m
-  if (terrain === 'field') {
-    showToast('No building or treeline here — cannot establish antenna in open field.', '#ef5350');
-    m._antennaPending = null;
-    if (activePanel === m) renderPanel();
-    return;
-  }
-  const heightM = terrain === 'urban' ? 7 : 15;
-  const terrainLabel = { urban: 'residential building (7 m)', forest: 'tree (15 m)' }[terrain];
-  const durSec = terrain === 'urban' ? 90 : 60;
+  // in the open the crew puts up a telescopic mast: lower than a roof or a tree, so less range
+  const heightM = terrain === 'urban' ? 7 : terrain === 'forest' ? 15 : 5;
+  const terrainLabel = { urban: 'residential building (7 m)', forest: 'tree (15 m)', field: 'telescopic mast (5 m)' }[terrain];
+  const durSec = Math.round((terrain === 'urban' ? 90 : terrain === 'forest' ? 60 : 75) * (window.crewSetupMul ? crewSetupMul(m) : 1));
   m._antennaPending = { heightM, startAt: Date.now(), duration: durSec * 1000, terrain };
   if (activePanel === m) renderPanel();
   showToast(`Establishing antenna on ${terrainLabel} — ${durSec} s`, '#ffa726');
@@ -10999,7 +11018,7 @@ function _mcPassable(m, from, to) {
     manualCtl.slowUntil = Date.now() + 2500; manualCtl.slowMult = om;     // crossing takes a while
   }
   if (manualCtl.slowUntil > Date.now()) mult *= manualCtl.slowMult;
-  if (ter === 'forest') mult *= veh ? 0.45 : 0.8;
+  if (ter === 'forest' && !((window.woodsCleared?.(to) ?? 0) >= .5)) mult *= veh ? 0.45 : 0.8;
   return { ok: true, mult };
 }
 // What the unit is using for cover right now
@@ -11288,7 +11307,7 @@ const VEH_DYN = {
 function _mcGround(m) {
   const p = markerPos(m);
   if (typeof _roadNear === 'function' && _roadNear(p, 7)) return 'road';
-  return terrainAt(p);
+  const t = terrainAt(p); return t === 'forest' && (window.woodsCleared?.(p) ?? 0) >= .5 ? 'cleared' : t;
 }
 function _mcVehicle(st, m, dt, K) {
   const maxF = typeof speedFor === 'function' ? speedFor(m, st._ground ?? 'field') : unitSpeedMs(m), maxR = Math.min(4, maxF * .3), D = VEH_DYN[m._role] ?? VEH_DYN.ifv;
@@ -11344,7 +11363,7 @@ function _mcVehicle(st, m, dt, K) {
     if (now - st.lastFire < interval) return;
     if (!vehGunOk(m)) { _mcToast(m._fire ? 'Vehicle burning — crew cannot fight' : 'Main gun out of action'); st.firing = false; st.shotAt = 0; return; }
     const dist = segMeters(markerPos(m), [st.aim.lat, st.aim.lng]);
-    if (dist > gun.rangeM * 1.25) { _mcToast(`Out of range — ${gun.label} ${gun.rangeM} m`, '#ef5350'); st.firing = false; st.shotAt = 0; return; }
+    // (no maximum range — dispersion grows with distance)
     if (m._ammo <= 0) { _mcToast('Out of ammunition', '#ef5350'); st.firing = false; st.shotAt = 0; return; }
     const rl = (m._reloadingUntil ?? 0) - now;
     if (rl > 0) { if (m._role === 'tank' && st.shotAt && rl > 2500) { _mcToast(`Reloading — ${(rl / 1000).toFixed(1)} s`, '#ffd54f'); st.shotAt = 0; } return; }
@@ -11904,7 +11923,7 @@ setInterval(() => { if (selectedMarkers.size) { _drawSquadLinks(); if (_pendingW
 // IFV / APC burst fire while LMB is held
 function _startBurst(ll) {
   const a = combatActor;
-  if (segMeters(markerPos(a), [ll.lat, ll.lng]) > unitRangeM(a)) { showToast('Out of range!', '#ef5350'); return; }
+  // (no maximum range)
   window._burstFirePos = ll;
   const tick = () => {
     if (combatMode !== 'burst-fire' || !combatActor || combatActor._ammo <= 0) { window._vBurstStop(); return; }
@@ -12029,7 +12048,7 @@ function _vehUnderCrosshair(shooter, ll) {
     let cls = '', l1 = '', l2 = fmtDist(dist), frac = 0;
     if (sh.kind === 'vehicle') {
       const gun = VEHICLE_GUN[m._role], wk = vehWeaponKey(m), W = WEAPON_PEN[wk];
-      if (dist > gun.rangeM * 1.25) { cls = 'xh-far'; l2 = `${fmtDist(dist)} · out of range (${gun.rangeM} m)`; }
+      if (dist > gun.rangeM * 1.25) { cls = 'xh-far'; l2 = `${fmtDist(dist)} · beyond effective range (${gun.rangeM} m)`; }
       const tg = _vehUnderCrosshair(m, ll);
       if (tg && tg.t._side === m._side) { cls = 'xh-friend'; l1 = `FRIENDLY ${GFX.model(tg.t._role, tg.t._side)?.name ?? ''}`; }
       else if (tg) {
@@ -13068,7 +13087,7 @@ function addSeg(s) {
   for (const key in TRK.layer._tiles) { const t = TRK.layer._tiles[key]; if (bbHit(segBB(s), tileBB(t.el, t.coords))) drawSeg(tileCtx(t.el), t.coords, s); }
 }
 GFX.tracks = TRK;
-function groundAt(p) { if (typeof _roadNear === 'function' && _roadNear(p, 6)) return 'road'; return terrainAt(p); }
+function groundAt(p) { if (typeof _roadNear === 'function' && _roadNear(p, 6)) return 'road'; const t = terrainAt(p); return t === 'forest' && (window.woodsCleared?.(p) ?? 0) >= .5 ? 'cleared' : t; }
 
 // ═══ wrecks ═══
 const wrecks = [];
@@ -13365,6 +13384,24 @@ setInterval(tick, 200);
     color: #fff; white-space: nowrap; text-shadow: 0 0 2px #000, 0 0 3px #000, 0 1px 3px #000; pointer-events: none; }
   .gfx-icons .u-msel .u-tag, .gfx-icons .u-psel .u-tag { outline: 2px solid #00e676; outline-offset: 1px; }
   /* map symbols (units too small to see): silhouette, "Name (n)" above, morale + ammo bars on the left */
+  /* drone crews: a round mark of each man's job above his figure (same marks on the unit card) */
+  .u-dbadge.u-crew { width: 13px; height: 13px; margin: -6.5px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.9); box-shadow: 0 0 0 1px rgba(0,0,0,.6), 0 1px 3px rgba(0,0,0,.6); }
+  .u-dbadge.u-crew > svg { width: 9px; height: 9px; margin: 0.5px auto 0; }
+  .hu-crew { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 2px 0 6px; }
+  .hu-cm { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 2px 2px; border-radius: 10px; background: rgba(255,255,255,.06); font: 600 11px/1.2 var(--ui-font); color: var(--ui-text, #e6e8eb); }
+  .hu-cm i { width: 15px; height: 15px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+  .hu-cm i svg { width: 10px; height: 10px; }
+  .hu-cm.fly { box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
+  .hu-cm.dead { opacity: .45; text-decoration: line-through; }
+  .hu-cm.dead i { filter: grayscale(1); }
+  .hu-cn { flex-basis: 100%; font: 500 10.5px/1.3 var(--ui-font); color: var(--ui-dim); }
+  .hu-cn b { color: #ffb74d; font-weight: 700; }
+  /* the route a move order worked out: lit up for a moment, distance and time at the end */
+  .route-glow { animation: routeGlow 1.7s ease-out forwards; filter: drop-shadow(0 0 4px rgba(255,214,120,.9)); }
+  @keyframes routeGlow { 0% { stroke-opacity: .95; } 100% { stroke-opacity: 0; } }
+  .route-chip { transition: opacity .5s; } .route-chip.gone { opacity: 0; }
+  .route-chip span { position: absolute; transform: translate(-50%, calc(-100% - 10px)); white-space: nowrap; padding: 3px 7px; border-radius: 6px;
+    background: rgba(20,24,30,.88); border: 1px solid rgba(255,214,120,.55); color: #ffe6a8; font: 700 11px/1.2 var(--ui-font); box-shadow: 0 2px 8px rgba(0,0,0,.5); pointer-events: none; }
   /* surrendered units: greyed out, white flag; prisoners being marched off */
   .u-sur .soldier-marker { filter: grayscale(.9) brightness(1.12) !important; }
   .u-flag { position: absolute; left: 7px; top: -40px; width: 16px; height: 22px; pointer-events: none; z-index: 3;
@@ -14603,8 +14640,9 @@ const SPEEDS = {
   apc:       { walk: [22.2, 11, 2.5, 10] },                                   // BTR-82A / BTR-4E: 80 km/h road, wheels slow in mud
 };
 const GI = { road: 0, field: 1, forest: 2, urban: 3 };
-function groundOf(p) { return (typeof _roadNear === 'function' && _roadNear(p, 7)) ? 'road' : terrainAt(p); }
+function groundOf(p) { if (typeof _roadNear === 'function' && _roadNear(p, 7)) return 'road'; const t = terrainAt(p); return t === 'forest' && woodsCleared(p) >= .5 ? 'cleared' : t; }
 function speedFor(m, g) {
+  if (g === 'cleared') return Math.max(speedFor(m, 'forest'), speedFor(m, 'field') * (VEHICLE_GUN[m._role] ? .85 : .92));   // felled treeline: stumps, trunks, craters
   const T = SPEEDS[m._role] ?? SPEEDS.infantry, i = GI[g] ?? 1, st = m._stamina ?? 1;
   let v = (m._pace === 'sprint' && T.sprint && st > 0 ? T.sprint : T.walk)[i];
   if (VEHICLE_GUN[m._role]) v *= vehMobility(m);
@@ -15218,13 +15256,13 @@ function mcRound(m, sh, aim, dist, T, delay, sound) {
 function mcHit(m, from, to, dist) {
   const now = Date.now(), toLL = L.latLng(to[0], to[1]);
   for (const e of [...allMarkers]) {
-    if (e._side === m._side || e._removed || e._surrendered) continue;
+    if (e === m || e._removed || e._surrendered) continue;           // friendly fire: anyone near where the round lands
     const ep = markerPos(e), miss = segMeters(ep, to); if (miss > 16) continue;
     if (VEHICLE_ARMOR[e._role]) {
       if (miss > 9) continue;
       const vh = vehHitTest(e, toLL, L.latLng(from[0], from[1])); if (!vh) continue;
       if (now - (_mcHitAt.get(e) ?? 0) < 120) continue; _mcHitAt.set(e, now);
-      applyVehicleHit(e, resolveVehicleHit(e, 'rifle', from, vh), m); continue;
+      applyVehicleHit(e, resolveVehicleHit(e, 'rifle', from, vh), m); if (e._side === m._side) friendlyFire(m, e, 'rifle fire'); continue;
     }
     e._suppressedUntil = Math.max(e._suppressedUntil ?? 0, now + 6000 / TIME_SCALE);
     // a hit is a round passing within a body's width of a soldier (less of him shows when he is prone or in cover)
@@ -15234,6 +15272,7 @@ function mcHit(m, from, to, dist) {
     const r = e._prone ? .22 : .36, p = Math.exp(-(best * best) / (2 * r * r)) * cover * .42;   // about 4 hits in 10 put a man out of the fight
     if (Math.random() < p) {
       const killed = damageUnit(e, 1);
+      if (e._side === m._side) friendlyFire(m, e, 'rifle fire');
       if (now - (e._mcLogAt ?? 0) > 2000) { e._mcLogAt = now; unitLog(m, `Engaged ${ROLES[e._role]?.label ?? 'enemy'} at ${Math.round(dist)} m — ${killed ? 'target destroyed' : 'hit'}`); }
       if (!killed && now - (e._mcSyncAt ?? 0) > 500) { e._mcSyncAt = now; fbSyncAnyUnit(e); }
     }
@@ -15246,7 +15285,7 @@ _mcRifle = function (st, m) {
   const sh = mcShooters(m);
   if (!sh.length) { if (t - (fa.toast ?? 0) > 1500) { fa.toast = t; _mcToast('Out of ammunition', '#ef5350'); } st.firing = false; return; }
   const from = markerPos(m), aim = [st.aim.lat, st.aim.lng], dist = segMeters(from, aim), range = Math.max(unitRangeM(m), 400);
-  if (dist > range * 1.6) { if (fresh) _mcToast(`Beyond effective range (${Math.round(range)} m)`); return; }
+  // (no maximum range — past the effective range the burst just spreads wider)
   if (!movingMarkers.has(m)) { m._heading = bearingDeg(from, aim); applyUnitOrientation(m); }
   if (fresh) { fa.since = t; fa.acc = sh.map(() => 1 - Math.random() * .25); }
   const T = (t - fa.since) / 1000;
@@ -15528,7 +15567,7 @@ function findRouteIn(m, a, b, D, pad) {
   const NX = Math.ceil((x1 - x0) / cs), NY = Math.ceil((y1 - y0) / cs), N = NX * NY;
   const cell = (x, y) => { const i = Math.floor((x - x0) / cs), j = Math.floor((y - y0) / cs); return i < 0 || j < 0 || i >= NX || j >= NY ? -1 : j * NX + i; };
   const ctr = i => [x0 + (i % NX + .5) * cs, y0 + ((i / NX) | 0) * cs + cs * .5];
-  const spd = { road: speedFor(m, 'road'), field: speedFor(m, 'field'), forest: speedFor(m, 'forest'), urban: speedFor(m, 'urban') };
+  const spd = { road: speedFor(m, 'road'), field: speedFor(m, 'field'), forest: speedFor(m, 'forest'), urban: speedFor(m, 'urban'), cleared: speedFor(m, 'cleared') };
   const vmax = Math.max(spd.road, spd.field, spd.forest, spd.urban);
   // roads drawn into the grid (a cell-centre test would miss most of a 7 m wide road)
   const road = new Uint8Array(N), rref = new Int32Array(N).fill(-1), RS = [], G = RV.grids;
@@ -15561,7 +15600,8 @@ function findRouteIn(m, a, b, D, pad) {
     const [cx, cy] = ctr(i), p = toLL(cx, cy); let c;
     if (!pointInBoundary(p[0], p[1])) c = Infinity;
     else {
-      const ter = terrainAt(p), ci = i % NX, cj = (i / NX) | 0;
+      let ter = terrainAt(p); if (ter === 'forest' && woodsCleared(p) >= .5) ter = 'cleared';   // a felled treeline is nearly open ground
+      const ci = i % NX, cj = (i / NX) | 0;
       if (veh && (ter === 'urban' || blk[i] || cornerUrban(ci, cj) || cornerUrban(ci + 1, cj) || cornerUrban(ci, cj + 1) || cornerUrban(ci + 1, cj + 1))) c = Infinity;   // vehicles stay out of built-up areas
       else {
         let v = road[i] ? spd.road : spd[ter] ?? spd.field;
@@ -15673,11 +15713,11 @@ window.routeTime = routeTime;
 const TREE_LAM = { rifle: 16, mg: 18, ac: 26, acHE: 22, acAP: 32, tankHE: 26, tankAP: 70, rpg: 12 };
 const _fpCache = new Map();
 function forestRuns(a, b) {
-  const key = Math.round(a[0] * 2e4) + ',' + Math.round(a[1] * 2e4) + ',' + Math.round(b[0] * 2e4) + ',' + Math.round(b[1] * 2e4);
+  const key = Math.round(a[0] * 2e4) + ',' + Math.round(a[1] * 2e4) + ',' + Math.round(b[0] * 2e4) + ',' + Math.round(b[1] * 2e4) + '|' + CLR.key;
   let r = _fpCache.get(key); if (r) return r;
   const L = segMeters(a, b), step = L > 700 ? 4 : 2.5, n = Math.max(1, Math.floor(L / step)), runs = []; let cur = null;
   for (let i = 1; i < n; i++) {
-    const t = i / n, f = terrainAt([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]) === 'forest', s = t * L;
+    const t = i / n, q = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], f = terrainAt(q) === 'forest' && !(woodsCleared(q) >= .5), s = t * L;
     if (f) { if (!cur) { cur = [s - step / 2, s + step / 2]; runs.push(cur); } else cur[1] = s + step / 2; } else cur = null;
   }
   if (runs[0] && runs[0][0] <= step * 1.5) runs[0][0] = Math.max(runs[0][0], 12);           // firing out of their own treeline
@@ -16165,6 +16205,220 @@ setInterval(() => {
   const iv = setInterval(() => { if (!userSide && !_adminAuthed) return; if (!allMarkers.length) return; clearInterval(iv);
     setTimeout(() => { try { const v = JSON.parse(localStorage.getItem(KEY()) || 'null'); if (v && Date.now() - v.t < 7 * 864e5) map.setView([v.lat, v.lng], v.z, { animate: false }); } catch (e) {} restored = true; }, 1200); }, 400);
   map.on('moveend', () => { if (!restored) return; const c = map.getCenter(); try { localStorage.setItem(KEY(), JSON.stringify({ lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6), z: map.getZoom(), t: Date.now() })); } catch (e) {} }); }
+
+// ═══ shelled woods: where a treeline has been knocked down, the ground opens up. The share of trees down at a point
+// follows the same craters that fell the trees in the picture (each blast fells some of the trees within its reach);
+// once about half are down, vehicles get through much faster than in standing woods — a little slower than open
+// field (stumps, trunks, craters). Movement, the route finder, track marks and the line of fire all use it. ═══
+const CLR = { key: '', grid: null };
+function clrGrid() {
+  const I = RV.impacts ?? [], key = I.length + ':' + (I[I.length - 1]?.sd ?? 0);
+  if (CLR.key === key) return CLR.grid;
+  const g = new SpatialGrid();
+  for (const im of I) { const k = (im.kill ?? im.r ?? 4) / 111320; g.add(im, [im.lat - k, im.lng - k * 1.5, im.lat + k, im.lng + k * 1.5]); }
+  CLR.key = key; return CLR.grid = g;
+}
+function woodsCleared(p) {
+  const g = clrGrid(); if (!g) return 0;
+  let keep = 1;
+  for (const im of g.atPoint(p[0], p[1])) {
+    const k = im.kill ?? im.r ?? 4, dy = (p[0] - im.lat) * 111320, dx = (p[1] - im.lng) * 111320 * Math.cos(p[0] * D2R), d2 = dx * dx + dy * dy;
+    if (d2 < k * k) keep *= 1 - (im.p ?? .6) * (1 - .6 * d2 / (k * k));
+  }
+  return 1 - keep;
+}
+window.woodsCleared = woodsCleared;
+for (const k in VEH_DYN) VEH_DYN[k].crr.cleared = +(VEH_DYN[k].crr.field * 1.25).toFixed(3);
+
+// ═══ a move order shows the route that was worked out: the path lights up for a moment and the destination says
+// how far and how long ═══
+map.createPane('routeFx'); Object.assign(map.getPane('routeFx').style, { zIndex: 455, pointerEvents: 'none' });
+function routeShow(m, st, chip) {
+  const R = st.route; if (!R || R.length < 2) return;
+  const glow = L.polyline(R, { pane: 'routeFx', color: '#fff3c4', weight: 8, opacity: .7, lineCap: 'round', lineJoin: 'round', interactive: false, className: 'route-glow' }).addTo(map);
+  setTimeout(() => glow.remove(), 1700);
+  if (!chip) return;
+  const len = R.reduce((s, p, i) => i ? s + segMeters(R[i - 1], p) : 0, 0), secs = typeof routeTime === 'function' ? routeTime(m, R) : len / unitSpeedMs(m);
+  const turns = R.length - 2, txt = `${fmtDist(len)} · ${formatETA(isFinite(secs) ? secs : len / unitSpeedMs(m))}${turns > 0 ? ' · fastest route' : ''}`;
+  const mk = L.marker(R[R.length - 1], { pane: 'routeFx', interactive: false, keyboard: false, icon: L.divIcon({ className: 'route-chip', iconSize: [0, 0], html: `<span>${txt}</span>` }) }).addTo(map);
+  setTimeout(() => { mk.getElement()?.classList.add('gone'); setTimeout(() => mk.remove(), 600); }, 5000);
+}
+{ const base = issueMoveOrder;
+  issueMoveOrder = function () {
+    const before = new Map(movingMarkers);
+    const r = base.apply(this, arguments);
+    const fresh = [...movingMarkers].filter(([m, st]) => before.get(m) !== st && (m._side === userSide || _adminAuthed));
+    fresh.slice(0, 8).forEach(([m, st], i) => routeShow(m, st, i < 3));
+    return r;
+  }; }
+
+// ═══ vehicles never start out in a treeline or a building: a spawn point there moves to the nearest open ground
+// with room for the hull (no trees, buildings or water within a few metres) ═══
+function vehSpotOk(p) {
+  if (!pointInBoundary(p[0], p[1])) return false;
+  for (const [dn, de] of [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]]) { const q = llAdd(p, dn, de); if (terrainAt(q) !== 'field' || waterAt(q)) return false; }
+  return !houseAt(p, 8);
+}
+function vehSpawnSpot(pt) {
+  if (!pt || vehSpotOk(pt)) return pt;
+  for (let r = 10; r <= 800; r += 10) {
+    const n = Math.max(8, Math.round(r / 5)), a0 = Math.random() * 6.283;
+    for (let k = 0; k < n; k++) { const a = a0 + k / n * 6.283, q = llAdd(pt, Math.cos(a) * r, Math.sin(a) * r); if (vehSpotOk(q)) return q; }
+  }
+  return pt;
+}
+window.vehSpawnSpot = vehSpawnSpot;
+// vehicles already sitting inside a building (which they could never drive out of) are moved out once
+{ const iv = setInterval(() => {
+  if (!userSide || !allMarkers.length || !RV.grids?.houses || !_fbSnapshotReadyW()) return; clearInterval(iv);
+  setTimeout(() => { for (const m of allMarkers) {
+    if (!VEHICLE_ARMOR[m._role] || !mine(m) || movingMarkers.has(m) || manualCtl?.unit === m) continue;
+    const p = markerPos(m); if (terrainAt(p) !== 'urban' && !houseAt(p, 2)) continue;
+    const q = vehSpawnSpot(p); if (q === p) continue;
+    m.setLatLng(q); unitLog(m, 'Moved out of the building it was stuck in'); fbSyncAnyUnit(m);
+  } }, 4000); }, 1000); }
+const _fbSnapshotReadyW = () => typeof _fbDb === 'undefined' || !_fbDb || _fbSnapshotReady;
+
+// ═══ friendly fire: rounds and blasts hurt whoever is there. The player hears about it when their own troops are hit
+// by their own side's fire. ═══
+const FF = { at: 0 };
+function friendlyFire(shooter, victim, what) {
+  unitLog(victim, `Hit by friendly fire (${what})`); unitLog(shooter, `Friendly fire — hit our own ${ROLES[victim._role]?.label ?? 'unit'}`);
+  if ((victim._side === userSide || _adminAuthed) && Date.now() - FF.at > 5000) { FF.at = Date.now(); showToast(`Friendly fire! ${ROLES[victim._role]?.label ?? 'Unit'} hit by our own ${what}`, '#ff7043', 6000); }
+  morAdd(victim, -6);
+}
+window.friendlyFire = friendlyFire;
+
+// ═══ drone crews. FPV: pilot (flies the drone — the best hands), navigator (watches the map and the feed, talks the
+// pilot onto the target and corrects the run — good hands too), engineer (assembles and arms the drones, fits the
+// battery, puts it on the launch spot, sets up the antenna — can fly only the basics). Mavic: pilot (keeps the drone
+// up and out of trouble), observer (reads the feed, finds and fixes targets, passes coordinates), technician
+// (batteries and charging, antenna and repeater, security). The best survivor flies; the others do their own jobs.
+// Losses show: no engineer — drones take much longer to get ready and the antenna longer to put up; no navigator —
+// runs go wide more often, worst into treelines and between houses; no observer — far fewer targets picked out;
+// no technician — battery changes and relaunches drag. Both crews need an antenna up before they can work. ═══
+Object.assign(SOLDIER_ROLES, {
+  fpv_pilot:      { label: 'Pilot',      short: 'PLT', icon: '◆', ammo: 1, rangeM: 150 },
+  fpv_navigator:  { label: 'Navigator',  short: 'NAV', icon: '◈', ammo: 1, rangeM: 150 },
+  fpv_engineer:   { label: 'Engineer',   short: 'ENG', icon: '⬡', ammo: 2, rangeM: 200 },
+  mavic_pilot:    { label: 'Pilot',      short: 'PLT', icon: '◆', ammo: 1, rangeM: 150 },
+  mavic_observer: { label: 'Observer',   short: 'OBS', icon: '◈', ammo: 1, rangeM: 150 },
+  mavic_tech:     { label: 'Technician', short: 'TEC', icon: '⬡', ammo: 2, rangeM: 200 },
+});
+const SKILL = { fpv_pilot: .95, fpv_navigator: .7, fpv_engineer: .35, mavic_pilot: .9, mavic_observer: .65, mavic_tech: .3, rifleman: .2 };
+const CREW = { fpv: ['fpv_pilot', 'fpv_navigator', 'fpv_engineer'], mavic: ['mavic_pilot', 'mavic_observer', 'mavic_tech'] };
+const LEGACY = { fpv_spotter: 'fpv_navigator', fpv_driver: 'fpv_engineer' };
+// crew badges: the same mark on the map (above each figure) and on the unit card
+const BG = (svg, dark) => `<svg viewBox="0 0 12 12" fill="${dark ? '#2b2200' : '#fff'}" stroke="${dark ? '#2b2200' : '#fff'}">${svg}</svg>`;
+window.CREW_BADGE = {
+  fpv_pilot:      { bg: '#f57c00', t: 'Pilot', svg: BG('<path stroke="none" d="M1.4 6.1a2 2 0 0 1 2-2h5.2a2 2 0 0 1 2 2v.7a2 2 0 0 1-2 2H7.2L6 7.5 4.8 8.8H3.4a2 2 0 0 1-2-2z"/>') },
+  fpv_navigator:  { bg: '#00897b', t: 'Navigator', svg: BG('<circle cx="6" cy="6" r="4.4" fill="none" stroke-width="1.3"/><path stroke="none" d="M8.3 3.7L6.9 6.9 3.7 8.3 5.1 5.1z"/>') },
+  fpv_engineer:   { bg: '#f9a825', t: 'Engineer', svg: BG('<path stroke="none" d="M8.7 1.4a2.7 2.7 0 0 0-2.5 3.6L1.7 9.5a.95.95 0 0 0 1.35 1.35l4.5-4.5A2.7 2.7 0 0 0 11.1 3.8L9.6 5l-1.6-.4-.4-1.6z"/>', true) },
+  mavic_pilot:    { bg: '#00acc1', t: 'Pilot', svg: BG('<rect x="1.2" y="3.8" width="9.6" height="5.4" rx="1.9" fill="none" stroke-width="1.25"/><circle cx="4" cy="6.5" r="1.05" stroke="none"/><circle cx="8" cy="6.5" r="1.05" stroke="none"/><path d="M6 3.8V1.5" stroke-width="1.1"/>') },
+  mavic_observer: { bg: '#7e57c2', t: 'Observer', svg: BG('<path d="M.9 6s1.9-3.5 5.1-3.5S11.1 6 11.1 6s-1.9 3.5-5.1 3.5S.9 6 .9 6z" fill="none" stroke-width="1.25"/><circle cx="6" cy="6" r="1.6" stroke="none"/>') },
+  mavic_tech:     { bg: '#f9a825', t: 'Technician', svg: BG('<rect x="1.2" y="3.4" width="8.6" height="5.4" rx="1" fill="none" stroke-width="1.25"/><rect x="9.9" y="5.1" width="1.3" height="2" stroke="none"/><path stroke="none" d="M6.1 3.9L4.3 6.4h1.7L5.4 8.3 7.8 5.6H6.2z"/>', true) },
+};
+const crewAlive = m => aliveSoldiers(m).map(s => LEGACY[s.role] ?? s.role);
+window.crewKits = m => { const order = CREW[m._role] ?? []; return crewAlive(m).sort((a, b) => (order.indexOf(a) + 9) % 9 - (order.indexOf(b) + 9) % 9); };
+function crewInfo(m) {
+  const al = crewAlive(m), has = r => al.includes(r), C = CREW[m._role] ?? [];
+  const flyer = C.find(has) ?? (al.length ? al[0] : null);
+  return { al, has, flyer, skill: SKILL[flyer] ?? .2,
+    // the second pair of eyes: the navigator (FPV) / observer (Mavic) when someone else is flying
+    eyes: has(C[1]) && flyer !== C[1], hands: has(C[2]) };
+}
+// keep every drone crew made of the three roles (old units, restored units, units from another player)
+function crewFix(m) {
+  if (!CREW[m._role] || m._removed) return;
+  let changed = false;
+  if (!m._soldiers?.length) {
+    const n = Math.max(1, Math.min(4, m._count || 3)), roles = [...CREW[m._role], 'rifleman'].slice(0, n);
+    m._soldiers = roles.map((r, i) => mkSoldier(r, i)); m._count = m._soldiers.length;
+    m._maxAmmo = m._soldiers.reduce((t, s) => t + (SOLDIER_ROLES[s.role]?.ammo ?? 2), 0); m._ammo = Math.min(m._ammo || m._maxAmmo, m._maxAmmo);
+    changed = true;
+  }
+  for (const s of m._soldiers) if (LEGACY[s.role]) { s.role = LEGACY[s.role]; changed = true; }
+  // the live record carries only the head count: if men were lost on another client, the survivors are kept by role order
+  const al = aliveSoldiers(m);
+  if (al.length > m._count && m._count >= 0) { const order = CREW[m._role]; al.sort((a, b) => order.indexOf(b.role) - order.indexOf(a.role)); for (let i = 0; i < al.length - m._count; i++) al[i].alive = false; changed = true; }
+  const key = crewKits(m).join(',');
+  if (changed || m._crewKey !== key) { m._crewKey = key; try { m.setIcon(soldierIcon(m._side, m._count, m._role, m._mangalHp ?? null)); } catch (e) {} }
+}
+setInterval(() => { for (const m of allMarkers) if (CREW[m._role]) crewFix(m); }, 1500);
+{ const base = createMarker; createMarker = function () { const m = base.apply(this, arguments); try { if (CREW[m._role]) crewFix(m); } catch (e) {} return m; }; }
+
+// FPV numbers
+window.fpvPrepMs = m => { const c = crewInfo(m); return 8000 * (c.hands ? (c.flyer === 'fpv_engineer' ? 1.3 : 1) : 2.2); };
+window.fpvMiss = (m, terrain, terrainMiss) => { const c = crewInfo(m), base = { fpv_pilot: .04, fpv_navigator: .08, fpv_engineer: .2 }[c.flyer] ?? .25;
+  return base + terrainMiss * (c.eyes ? 1 : 1.5) + (c.eyes ? 0 : .03); };
+// no navigator: a run that does reach the target may still go in wide — a near miss instead of a direct hit
+window.fpvWide = (m, terrain) => { const c = crewInfo(m); if (c.eyes) return false; return Math.random() < ({ forest: .3, urban: .26 }[terrain] ?? .1) * (1.4 - c.skill); };
+window.fpvTopMul = m => .6 + .5 * crewInfo(m).skill;
+window.fpvCrashP = m => { const c = crewInfo(m); return ({ fpv_pilot: .01, fpv_navigator: .04, fpv_engineer: .12 }[c.flyer] ?? .15) + (c.eyes ? 0 : .02); };
+// Mavic numbers
+window.mavicEye = m => { const c = crewInfo(m); return (c.eyes ? 1 : .6) * (c.flyer === 'mavic_tech' ? .8 : 1); };
+window.techMul = m => crewInfo(m).hands ? 1 : 2.5;
+window.mavicLossP = m => ({ mavic_pilot: .015, mavic_observer: .04, mavic_tech: .1 }[crewInfo(m).flyer] ?? .12);
+window.mavicFixErr = m => crewInfo(m).eyes ? 0 : 35;
+window.crewSetupMul = m => CREW[m._role] ? (crewInfo(m).hands ? 1 : 1.8) : 1;
+
+// both crews need a link: their own antenna up, or a friendly relay close by
+function droneLinkOk(m) {
+  if (m._antennaHeightM) return true;
+  const p = markerPos(m);
+  return standaloneAntennas.some(a => a.side === m._side && segMeters(p, [a.latlng.lat, a.latlng.lng]) <= 300)
+    || droneAntennas.some(a => a.side === m._side && a.unit !== m && segMeters(p, [a.latlng.lat, a.latlng.lng]) <= 150);
+}
+window.droneLinkOk = droneLinkOk;
+function needLink(m, what, quiet) {
+  if (!m || droneLinkOk(m)) return true;
+  if (!quiet && (m._side === userSide || _adminAuthed) && Date.now() - (m._linkWarn ?? 0) > 6000) { m._linkWarn = Date.now(); showToast(`${what}: no antenna — the crew must set one up first (Antenna · N)`, '#ffa726', 6000); }
+  return false;
+}
+{ const base = enterFPVStrike; enterFPVStrike = function (m) { if (!needLink(m, 'FPV strike')) return; return base.apply(this, arguments); }; }
+{ const base = enterMavicScan; enterMavicScan = function (m) { if (!needLink(m, 'Mavic')) return; return base.apply(this, arguments); }; }
+{ const base = launchMavicPatrol; launchMavicPatrol = function (m) { if (!needLink(m, 'Mavic patrol')) return; return base.apply(this, arguments); }; }
+{ const base = doReconScan; doReconScan = function (m) { if (!needLink(m, 'Mavic recon', true)) { m._nextReconAt = Date.now() + 15000; return; } return base.apply(this, arguments); }; }
+{ const base = enterMavicAorDraw; enterMavicAorDraw = function (m) { if (!needLink(m, 'Mavic')) return; return base.apply(this, arguments); }; }
+{ const base = toggleManual; toggleManual = function () { const m = activePanel; if (!manualCtl && m && CREW[m._role] && m._role === 'mavic' && !needLink(m, 'Mavic')) return; return base.apply(this, arguments); }; }
+// a Mavic lost in flight (operator error, interference) — more likely the less practised the hands on the sticks
+{ const base = launchMavicScan;
+  launchMavicScan = function (unit) {
+    const r = base.apply(this, arguments), mis = unit?._mavicMission;
+    if (mis && !mis.lostAt && Math.random() < mavicLossP(unit)) mis.lostAt = Date.now() + 4000 + Math.random() * 40000;
+    return r; }; }
+setInterval(() => {
+  const now = Date.now();
+  for (const m of allMarkers) {
+    const mis = m._mavicMission; if (m._role !== 'mavic' || !mis?.lostAt || now < mis.lostAt) continue;
+    try { map.removeLayer(mis.droneMarker); if (mis.scanCircle) map.removeLayer(mis.scanCircle); if (mis.routeLine) map.removeLayer(mis.routeLine); } catch (e) {}
+    m._mavicMission = null; m._mavicCooldownUntil = now + 120000 * techMul(m) / TIME_SCALE;
+    unitLog(m, `Mavic lost in flight (${crewInfo(m).flyer === 'mavic_pilot' ? 'interference' : 'flown by a less practised crewman'}) — readying the spare`);
+    if (m._side === userSide || _adminAuthed) showToast('Mavic lost in flight — the crew is readying the spare drone', '#ef5350', 6000);
+    if (activePanel === m) renderPanel();
+  }
+}, 1000);
+// the crew line on the unit card: who is left, and what that costs
+{ const base = unitCard;
+  unitCard = function (m) {
+    const h = base.apply(this, arguments);
+    if (!CREW[m._role] || (m._side !== userSide && !_adminAuthed)) return h;
+    const c = crewInfo(m), roles = CREW[m._role];
+    const chips = roles.map(r => { const B = CREW_BADGE[r], up = c.has(r); return `<span class="hu-cm${up ? '' : ' dead'}${c.flyer === r ? ' fly' : ''}" title="${B.t}${up ? (c.flyer === r ? ' — flying' : '') : ' — lost'}"><i style="background:${B.bg}">${B.svg}</i>${B.t}</span>`; }).join('');
+    const notes = [];
+    if (m._role === 'fpv') {
+      if (c.flyer && c.flyer !== 'fpv_pilot') notes.push(`${SOLDIER_ROLES[c.flyer].label} flying`);
+      if (!c.hands) notes.push('drone prep ×2.2, antenna ×1.8');
+      if (!c.eyes) notes.push('no navigator: runs go wide');
+    } else {
+      if (c.flyer && c.flyer !== 'mavic_pilot') notes.push(`${SOLDIER_ROLES[c.flyer].label} flying`);
+      if (!c.eyes) notes.push('no observer: −40% targets found');
+      if (!c.hands) notes.push('battery change ×2.5');
+    }
+    if (!droneLinkOk(m)) notes.push('<b>no antenna</b>');
+    return h.replace('<div class="hu-foot">', `<div class="hu-crew">${chips}${notes.length ? `<div class="hu-cn">${notes.join(' · ')}</div>` : ''}</div><div class="hu-foot">`);
+  }; }
+GFX.crew = { crewInfo, crewFix, droneLinkOk, woodsCleared, vehSpawnSpot };
 })();
 
 </script>
