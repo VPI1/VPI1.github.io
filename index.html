@@ -1060,7 +1060,7 @@ function _assignKits(sols) {
   if (al.some(s => s.kit)) return;
   al.forEach((s, i) => { s.kit = i === 2 && al.length >= 4 ? 'mg' : i === 3 && al.length >= 5 ? 'rpg' : 'rifle'; });
 }
-function _unitKits(m) { _assignKits(m._soldiers); return aliveSoldiers(m).slice(0, 8).map(s => s.kit ?? 'rifle'); }
+function _unitKits(m) { _assignKits(m._soldiers); return aliveSoldiers(m).filter(s => !s.away).slice(0, 8).map(s => s.kit ?? 'rifle'); }   // (men away on a job are drawn where they are)
 function aliveSoldiers(m) { return (m._soldiers || []).filter(s => s.alive); }
 // rounds carried: AK-74 magazines of 30, belts of 100 for the machine gunner (PKM)
 function solRounds(s) { return Math.max(0, Math.round((s.ammo ?? 0) * (s.kit === 'mg' ? 100 : 30))); }
@@ -2432,7 +2432,7 @@ function enterSuppressMode(unit) {
     const h = (e) => { L.DomEvent.stopPropagation(e); executeSuppression(unit, enemy); };
     enemy.on('click', h); combatTargetHandlers.push({ m: enemy, h });
   });
-  setStatus(`Suppress: click a spotted enemy (${enemies.length}) — effective range ${unitRangeM(unit)} m — Esc to cancel`);
+  setStatus(`Suppress: click a spotted enemy (${enemies.length}) — Esc to cancel`);
   closePanel();
 }
 function spawnSuppressTracers(attacker, target) {
@@ -4457,7 +4457,7 @@ function doInfantryAttack(attacker) {
     const h = (e) => { L.DomEvent.stopPropagation(e); startFight(attacker, enemy); exitCombatMode(); };
     enemy.on('click', h); combatTargetHandlers.push({ m: enemy, h });
   });
-  setStatus(`Attack: click a spotted target (${enemies.length}) — effective range ${Math.round(rangeKm*1000)} m, further is less accurate — Esc to cancel`);
+  setStatus(`Attack: click a spotted target (${enemies.length}) — the further away, the fewer rounds find it — Esc to cancel`);
   closePanel();
 }
 
@@ -5066,7 +5066,7 @@ function enterFPVTargetMode(pilot) {
 
 // Step 3: target selected → drone flies in real time
 function executeFPVStrike(pilot, target) {
-  const fromPos = markerPos(pilot);
+  const fromPos = pilot._fpvPad ? [pilot._fpvPad.lat, pilot._fpvPad.lng] : markerPos(pilot);   // the drone on its launch spot
   const toPos   = markerPos(target);
   const distM = segMeters(fromPos, toPos);
   const _maxM = droneSignalRangeM(pilot);
@@ -5083,7 +5083,7 @@ function executeFPVStrike(pilot, target) {
   pilot._fpvCooldownUntil = Date.now() + 45000 / TIME_SCALE;
   const bearing = bearingDeg(fromPos, toPos);
   const etaSec = Math.round(distM / (55 * TIME_SCALE));
-  const droneMarker = L.marker(pilot.getLatLng(), { icon: fpvDroneIcon(bearing), zIndexOffset: 300 })
+  const droneMarker = L.marker(fromPos, { icon: fpvDroneIcon(bearing), zIndexOffset: 300 })
     .addTo(map).bindTooltip(`ETA ${fmtETA(etaSec)}`, { permanent: true, className: 'fpv-eta-tip', direction: 'right', offset: [8,0] });
   unitLog(pilot, `FPV launched → ${ROLES[target._role]?.label ?? 'target'} · ETA ${fmtETA(etaSec)} · ${fmtDist(distM)}`);
   showToast(`FPV drone launched! ETA ${fmtETA(etaSec)}`, '#ffa726');
@@ -5108,7 +5108,7 @@ function _fbPushFpvEvent(fromPos, toPos) {
 // Step 4: drone arrives → apply casualties
 // Point strike — area damage at a map-clicked position (target: null)
 function executeFPVPointStrike(pilot, latlng) {
-  const fromPos = markerPos(pilot);
+  const fromPos = pilot._fpvPad ? [pilot._fpvPad.lat, pilot._fpvPad.lng] : markerPos(pilot);
   const toPos = [latlng.lat, latlng.lng];
   const distM = segMeters(fromPos, toPos);
   const _maxM = droneSignalRangeM(pilot);
@@ -5118,7 +5118,7 @@ function executeFPVPointStrike(pilot, latlng) {
   pilot._fpvCooldownUntil = Date.now() + 45000 / TIME_SCALE;
   const bearing = bearingDeg(fromPos, toPos);
   const etaSec = Math.round(distM / (55 * TIME_SCALE));
-  const droneMarker = L.marker(pilot.getLatLng(), { icon: fpvDroneIcon(bearing), zIndexOffset: 300 })
+  const droneMarker = L.marker(fromPos, { icon: fpvDroneIcon(bearing), zIndexOffset: 300 })
     .addTo(map).bindTooltip(`ETA ${fmtETA(etaSec)}`, { permanent: true, className: 'fpv-eta-tip', direction: 'right', offset: [8,0] });
   const _fpvFbKey = _fbPushFpvEvent(fromPos, toPos);
   flyingFPVs.push({ droneMarker, pilot, target: null, lat: fromPos[0], lng: fromPos[1], dstLat: latlng.lat, dstLng: latlng.lng, fbEventKey: _fpvFbKey });
@@ -5738,7 +5738,7 @@ setInterval(() => {
           map.removeLayer(mis.droneMarker);
           if (mis.scanCircle) map.removeLayer(mis.scanCircle);
           m._mavicBattery = Math.max(0, m._mavicBattery - (mis.returnBatt ?? 0));
-          if (m._autoBatterySwap) { m._mavicBattery = 100; } // instant swap
+          if (m._autoBatterySwap && (m._mavicBatts ?? 1) > 0) { m._mavicBattery = 100; if (m._mavicBatts != null) m._mavicBatts--; } // a charged spare pack
           m._mavicCooldownUntil = now_m + (m._autoBatterySwap ? 5000 : 60000) * (window.techMul ? techMul(m) : 1) / TIME_SCALE;
           // _lastScanTarget was saved when scanning started — do NOT overwrite with home position here
           if (m._continuousRecon) m._nextReconAt = now_m + (m._autoBatterySwap ? 8000 : 65000) * (window.techMul ? techMul(m) : 1) / TIME_SCALE;
@@ -6118,7 +6118,7 @@ function clearRoute(marker) {
   spreadColocatedMarkers(); // fan out if arrived at occupied position
 }
 
-function canSplitUnit(m) { return m?._role === 'infantry' && m._count >= 2; }
+function canSplitUnit(m) { return (m?._role === 'infantry' || ((m?._role === 'fpv' || m?._role === 'mavic') && !m._mavicMission)) && m._count >= 2; }
 
 function assignRoute(marker, route) {
   // Antenna: leave it as a standalone relay when the unit moves away
@@ -6758,14 +6758,14 @@ setInterval(() => {
     if (m._side === userSide) {
       // Ground / foot units (+ idle Mavic on the ground) spot nearby enemies.
       // Building walls and thick treelines block LOS; summer foliage greatly reduces chance.
-      const _vSpotM = { tank: 200, ifv: 350, apc: 450 };
+      const _vSpotM = { tank: 200, ifv: 350, apc: 450, car: 350, pickup: 350 };
       const _isGroundSpotter = m._role === 'infantry' || m._role === 'mortar' ||
                                m._role === 'artillery' || m._role === 'fpv' ||
                                (m._role === 'mavic' && !m._mavicMission) ||
                                !!_vSpotM[m._role];
       if (_isGroundSpotter) {
         const mPt = markerPos(m);
-        const _vFwdR = { tank: 2000, ifv: 1200, apc: 800 };
+        const _vFwdR = { tank: 2000, ifv: 1200, apc: 800, car: 700, pickup: 700 };
         const _visBase = _vFwdR[m._role] ?? (weatherData && weatherData.vis > 0 ? Math.min(weatherData.vis, 1500) : 1500);
         for (const e of allMarkers) {
           if (e._side === userSide) continue;
@@ -7065,8 +7065,8 @@ function createMarker(pt, side, count, role = '') {
   // Every setIcon() rebuilds the DOM: re-apply heading, badges, rings, selection and fog of war
   const _baseSetIcon = m.setIcon;
   m.setIcon = function (icon) {
-    if (this._role === 'infantry' && this._soldiers?.length) icon = soldierIcon(this._side, this._count, this._role, this._mangalHp ?? null, _unitKits(this));
-    else if ((this._role === 'fpv' || this._role === 'mavic') && this._soldiers?.length && window.crewKits) icon = soldierIcon(this._side, this._count, this._role, null, crewKits(this));
+    if (this._role === 'infantry' && this._soldiers?.length) { const uk = _unitKits(this); icon = soldierIcon(this._side, Math.max(1, uk.length), this._role, this._mangalHp ?? null, uk); }
+    else if ((this._role === 'fpv' || this._role === 'mavic') && this._soldiers?.length && window.crewKits) { const ck = crewKits(this); icon = soldierIcon(this._side, Math.max(1, ck.length), this._role, null, ck); }
     _baseSetIcon.call(this, icon); _restoreUnitDom(this); return this;
   };
   m._side = side; m._count = count; m._role = role;
@@ -7663,7 +7663,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-29-CREW15';
+const VERSION = '2026-11-29-LOG16';
   const GLOBAL_RESET_TS = 1795874315875; window.GLOBAL_RESET_TS_V = GLOBAL_RESET_TS; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -11359,6 +11359,7 @@ function _mcVehicle(st, m, dt, K) {
   const wants = st.firing || (st.shotAt && performance.now() - st.shotAt < 3000);
   if (wants && st.aim) {
     const gun = VEHICLE_GUN[m._role], now = Date.now();
+    if (gun.none) return;                                         // a car or a pickup: nothing to fire
     const interval = m._role === 'tank' ? 0 : (gun.burstFireMs ?? 300);
     if (now - st.lastFire < interval) return;
     if (!vehGunOk(m)) { _mcToast(m._fire ? 'Vehicle burning — crew cannot fight' : 'Main gun out of action'); st.firing = false; st.shotAt = 0; return; }
@@ -11561,7 +11562,7 @@ function _paintSel(m) {
   el.classList.toggle('u-msel', on && !part);
   el.classList.toggle('u-psel', part);
   const figs = el.querySelectorAll('.u-f');
-  if (part) { const al = aliveSoldiers(m); figs.forEach((f, i) => f.classList.toggle('fsel', !!al[i] && m._selectedSoldierIds.has(al[i].id))); }
+  if (part) { const al = window.figSoldiers ? figSoldiers(m) : aliveSoldiers(m); figs.forEach((f, i) => f.classList.toggle('fsel', !!al[i] && m._selectedSoldierIds.has(al[i].id))); }
   else figs.forEach(f => f.classList.remove('fsel'));
 }
 function _selChanged() { _drawSquadLinks(); }
@@ -11599,9 +11600,9 @@ function _selStatus() {
 
 // the squad a unit belongs to: the original squad and every team detached from it
 function squadMembers(m) {
-  if (m._role !== 'infantry') return [m];
+  if (m._role !== 'infantry' && !window.isCrewRole?.(m._role)) return [m];
   const rootUid = m._squadOf ?? m._uid;
-  return allMarkers.filter(o => !o._removed && o._side === m._side && o._role === 'infantry' && (o._uid === rootUid || o._squadOf === rootUid));
+  return allMarkers.filter(o => !o._removed && o._side === m._side && o._role === m._role && (o._uid === rootUid || o._squadOf === rootUid));
 }
 
 // ── unit clicks ──
@@ -11617,7 +11618,7 @@ function onUnitClick(m, e) {
   let sid = null;
   if (fig && !onTag && canSplitUnit(m) && al.length > 1 && !_TOUCH_UI) {   // touch: a tap takes the whole unit
     const i = [...m.getElement().querySelectorAll('.u-f')].indexOf(fig);
-    sid = al[i]?.id ?? null;
+    sid = (window.figSoldiers ? figSoldiers(m) : al)[i]?.id ?? null;
   }
   if (oe?.shiftKey || window._touchMulti) { if (sid != null) selToggleSoldier(m, sid); else selToggleUnit(m); }
   else { selClear(); if (sid != null) selSoldiers(m, [sid]); else selUnit(m); }
@@ -11648,7 +11649,8 @@ function _boxSelect(r, additive) {
     const al = aliveSoldiers(m);
     if (canSplitUnit(m) && al.length > 1) {
       const figs = el.querySelectorAll('.u-f'), ids = [];
-      figs.forEach((f, i) => { const b = f.getBoundingClientRect(); if (al[i] && inside(b.left + b.width / 2, b.top + b.height / 2)) ids.push(al[i].id); });
+      const fsl = window.figSoldiers ? figSoldiers(m) : al;
+      figs.forEach((f, i) => { const b = f.getBoundingClientRect(); if (fsl[i] && inside(b.left + b.width / 2, b.top + b.height / 2)) ids.push(fsl[i].id); });
       if (!ids.length) continue;
       hit.push(m);
       if (ids.length >= figs.length) { selUnit(m); continue; }
@@ -11740,7 +11742,7 @@ function _mergeInto(root, o) {
   if (root._side === userSide) showToast(`Squad regrouped — ${root._count} soldiers`, '#69f0ae');
 }
 function _onUnitArrived(m) {
-  if (m._role !== 'infantry' || m._removed || !allMarkers.includes(m) || !_isOwn(m)) return;   // other players' units are merged by their own client
+  if ((m._role !== 'infantry' && !window.isCrewRole?.(m._role)) || m._removed || !allMarkers.includes(m) || !_isOwn(m)) return;   // other players' units are merged by their own client
   const near = (o, r) => !o._removed && o !== m && !movingMarkers.has(o) && manualCtl?.unit !== o && segMeters(markerPos(o), markerPos(m)) <= r;
   if (m._regroup) {                                  // whole-squad move: everyone who has arrived becomes one squad again
     const key = m._regroup, all = [m, ...allMarkers.filter(o => o._regroup === key && near(o, 45))];
@@ -12048,7 +12050,7 @@ function _vehUnderCrosshair(shooter, ll) {
     let cls = '', l1 = '', l2 = fmtDist(dist), frac = 0;
     if (sh.kind === 'vehicle') {
       const gun = VEHICLE_GUN[m._role], wk = vehWeaponKey(m), W = WEAPON_PEN[wk];
-      if (dist > gun.rangeM * 1.25) { cls = 'xh-far'; l2 = `${fmtDist(dist)} · beyond effective range (${gun.rangeM} m)`; }
+      if (dist > gun.rangeM * 1.25) l2 = `${fmtDist(dist)} · long shot`;
       const tg = _vehUnderCrosshair(m, ll);
       if (tg && tg.t._side === m._side) { cls = 'xh-friend'; l1 = `FRIENDLY ${GFX.model(tg.t._role, tg.t._side)?.name ?? ''}`; }
       else if (tg) {
@@ -12071,7 +12073,7 @@ function _vehUnderCrosshair(shooter, ll) {
       l1 = m._artPending ? 'MISSION IN PROGRESS' : 'FIRE MISSION';
     } else {
       const range = Math.max(unitRangeM(m), 400);
-      if (dist > range * 1.6) { cls = 'xh-far'; l2 = `${fmtDist(dist)} · beyond effective range`; }
+      if (dist > range * 1.6) l2 = `${fmtDist(dist)} · long shot`;
       const tg = _vehUnderCrosshair(m, ll);
       if (tg && tg.t._side !== m._side) { cls = 'xh-enemy'; const pc = vehPenChance(tg.t, tg.h, 'rifle'); l1 = `${GFX.model(tg.t._role, tg.t._side)?.name} · ${tg.h.label}`; l2 = tg.h.barrel ? 'optics / barrel' : `small arms ${pc && pc.chance > .005 ? 'PEN ' + Math.round(pc.chance * 100) + '%' : 'will not penetrate'}`; }
     }
@@ -13384,6 +13386,61 @@ setInterval(tick, 200);
     color: #fff; white-space: nowrap; text-shadow: 0 0 2px #000, 0 0 3px #000, 0 1px 3px #000; pointer-events: none; }
   .gfx-icons .u-msel .u-tag, .gfx-icons .u-psel .u-tag { outline: 2px solid #00e676; outline-offset: 1px; }
   /* map symbols (units too small to see): silhouette, "Name (n)" above, morale + ammo bars on the left */
+  /* a timed job: a bar under the unit with what is being done and the seconds left */
+  .u-prog { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); width: max-content; min-width: 96px; max-width: 220px; height: 15px; border-radius: 4px; overflow: hidden; pointer-events: none; z-index: 4;
+    background: rgba(14,17,21,.82); box-shadow: 0 0 0 1px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.45); }
+  .u-prog i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #c9a227, #e5c45a); opacity: .55; transition: width .25s linear; }
+  .u-prog span { position: relative; display: block; padding: 0 5px; font: 700 9.5px/15px var(--ui-font); color: #fff4cf; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 1px #000; }
+  .gfx-icons .u-prog { top: 26px; }
+  .hu-bar.b-prog i { background: linear-gradient(90deg, #b8922a, #e5c45a) !important; }
+  .hu-kit { margin: -2px 0 6px; }
+  .hu-cn b.ok { color: #9ccc65; }
+  /* a crewman walking off on a job (with what he carries) */
+  .w-walk { pointer-events: none; }
+  .w-carry { position: absolute; left: 50%; top: 50%; transform: translate(4px, -18px); font-size: 11px; filter: drop-shadow(0 1px 1px #000); }
+  /* antennas: a mast with dipoles in the side's colour; a relay with no team is drawn dimmer, an enemy one with a red ring */
+  .ant-mk { position: absolute; width: 22px; height: 28px; transform: translate(-50%, -100%); filter: drop-shadow(0 2px 2px rgba(0,0,0,.7)); }
+  .ant-mk svg { width: 100%; height: 100%; display: block; }
+  .ant-mk.sa { opacity: .7; }
+  .ant-mk.foe::after { content: ''; position: absolute; left: 50%; bottom: -4px; width: 26px; height: 9px; transform: translateX(-50%); border: 2px solid rgba(239,83,80,.85); border-radius: 50%; }
+  .ant-up { position: absolute; left: 50%; top: -6px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: #ffd54f; animation: antPulse 1s ease-in-out infinite; }
+  @keyframes antPulse { 50% { opacity: .2; } }
+  /* an FPV drone sitting on its launch spot; ready = armed */
+  .fpv-pad { position: absolute; transform: translate(-50%, -50%); filter: drop-shadow(0 2px 2px rgba(0,0,0,.6)); }
+  .fpv-pad.ready::before { content: ''; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid rgba(239,83,80,.85); animation: antPulse 1.2s ease-in-out infinite; }
+  .mz-fp { filter: drop-shadow(0 0 3px rgba(0,0,0,.5)); }
+  /* supply dumps */
+  .sup-cache { position: absolute; transform: translate(-50%, -60%); width: 30px; height: 24px; filter: drop-shadow(0 2px 2px rgba(0,0,0,.7)); cursor: help; }
+  .sup-cache svg { width: 100%; height: 100%; }
+  .sup-cache b { position: absolute; right: -8px; top: -6px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: #2e7d32; color: #fff; font: 700 9.5px/15px var(--ui-font); text-align: center; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+  /* the supply-run dialog */
+  #sup-panel { position: fixed; z-index: 9600; top: 64px; right: 64px; width: 430px; max-height: calc(100vh - 96px); display: flex; flex-direction: column;
+    background: var(--ui-bg); border: 1px solid var(--ui-line2); border-radius: 12px; box-shadow: 0 14px 44px rgba(0,0,0,.55); color: var(--ui-text, #e6e8eb); font: 500 12.5px/1.35 var(--ui-font); }
+  #sup-panel .cf-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px 10px; border-bottom: 1px solid var(--ui-line2); }
+  #sup-panel .cf-head b { font: 700 11px/1 var(--ui-font); letter-spacing: .22em; text-transform: uppercase; }
+  #sup-panel .cf-x { background: none; border: 0; color: var(--ui-dim); font-size: 20px; line-height: 1; cursor: pointer; }
+  #sup-panel .cf-body { overflow-y: auto; padding: 4px 14px 14px; }
+  #sup-panel h4 { margin: 12px 0 7px; font: 700 10px/1 var(--ui-font); letter-spacing: .2em; text-transform: uppercase; color: var(--ui-acc, #e5b440); }
+  .sp-vehs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .sp-veh { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px 6px 26px; position: relative; border-radius: 8px; background: rgba(255,255,255,.05); cursor: pointer; }
+  .sp-veh input { position: absolute; left: 7px; top: 9px; accent-color: var(--ui-acc, #e5b440); }
+  .sp-veh small, .sp-row small { color: var(--ui-dim); font-size: 10.5px; }
+  .sp-veh:has(input:checked) { background: rgba(229,180,64,.14); box-shadow: inset 0 0 0 1px rgba(229,180,64,.5); }
+  .sp-row { display: grid; grid-template-columns: 1fr 24px 54px 24px; gap: 4px; align-items: center; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,.05); }
+  .sp-row span { display: flex; flex-direction: column; }
+  .sp-row button { height: 24px; border-radius: 6px; border: 1px solid var(--ui-line2); background: rgba(255,255,255,.06); color: inherit; cursor: pointer; font: 700 13px/1 var(--ui-font); }
+  .sp-row input { height: 24px; width: 100%; box-sizing: border-box; text-align: center; border-radius: 6px; border: 1px solid var(--ui-line2); background: rgba(0,0,0,.25); color: inherit; font: inherit; }
+  .sp-bars { display: grid; gap: 5px; margin: 12px 0 6px; }
+  .sp-bar { position: relative; height: 18px; border-radius: 5px; background: rgba(255,255,255,.06); overflow: hidden; }
+  .sp-bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #5f8f3e; transition: width .15s; } .sp-bar i.over { background: #c0392b; }
+  .sp-bar span { position: relative; padding: 0 8px; font: 600 11px/18px var(--ui-font); }
+  .sp-from { color: var(--ui-dim); font-size: 11px; margin: 4px 0 2px; }
+  #sup-panel .cf-foot { padding-top: 10px; text-align: right; }
+  .sp-go { padding: 8px 14px; border-radius: 8px; border: 0; background: var(--ui-acc, #e5b440); color: #1b1608; font: 700 12px/1 var(--ui-font); cursor: pointer; }
+  .sp-go:disabled { opacity: .45; cursor: default; }
+  .sp-out { padding: 5px 8px; margin-bottom: 4px; border-radius: 6px; background: rgba(255,255,255,.05); cursor: pointer; font-size: 11.5px; }
+  .sp-out:hover { background: rgba(255,255,255,.1); }
+  @media (max-width: 640px) { #sup-panel { left: 8px; right: 8px; width: auto; top: 56px; } .sp-vehs { grid-template-columns: 1fr; } }
   /* drone crews: a round mark of each man's job above his figure (same marks on the unit card) */
   .u-dbadge.u-crew { width: 13px; height: 13px; margin: -6.5px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.9); box-shadow: 0 0 0 1px rgba(0,0,0,.6), 0 1px 3px rgba(0,0,0,.6); }
   .u-dbadge.u-crew > svg { width: 9px; height: 9px; margin: 0.5px auto 0; }
@@ -15048,6 +15105,8 @@ function symSvg(role, side, multi) {
     apc: `<path d="M3 22L8 13H37L45 20L43 24H4Z" fill="url(#f)"/><path d="M21 13L22.5 10H29L30.5 13Z" fill="url(#f)"/><rect x="29" y="10.7" width="11" height="1.5" rx=".7" fill="url(#f)"/>${wheels([10, 18, 30, 38], 25.5, 3.6)}`,
     mortar: `<rect x="8" y="27" width="15" height="3" rx="1" fill="${D}"/><path d="M14 27L31 7L34 9.5L17.5 29Z" fill="url(#f)"/><path d="M26 17L20 29M27 17.5L33 29" stroke-width="2.2"/>`,
     artillery: `<path d="M20 24L4 29.5V27.5L18 22Z" fill="url(#f)"/><path d="M18 19L45 8L46 10.3L19 22Z" fill="url(#f)"/><path d="M13 13.5H22V24H13Z" fill="url(#f)"/>${wheels([20], 24, 5.4)}`,
+    car: `<path d="M5 22V17l4-6h20l6 6h6v5z" fill="url(#f)"/><path d="M12 12h7v5h-9zM21 12h7l4 5H21z" fill="${O}" fill-opacity=".45" stroke="none"/>${wheels([12, 34], 23.5, 3.6)}`,
+    pickup: `<path d="M3 22V17l3-6h13v6h23v5z" fill="url(#f)"/><path d="M8 12h9v5H6z" fill="${O}" fill-opacity=".45" stroke="none"/><path d="M21 17h20" stroke-width="1"/>${wheels([10, 36], 23.5, 3.7)}`,
     drone: `<path d="M12 9L36 25M36 9L12 25" stroke-width="2.6"/><rect x="19.5" y="13" width="9" height="8" rx="2" fill="url(#f)"/>${[[12, 9], [36, 9], [12, 25], [36, 25]].map(([x, y]) => `<ellipse cx="${x}" cy="${y}" rx="7" ry="2.4" fill="${Fl}" fill-opacity=".55"/>`).join('')}`,
   };
   const inner = role === 'infantry' ? (multi ? bust(31, .9) + bust(17) : bust(24)) : body[role === 'mavic' || role === 'fpv' ? 'drone' : role] ?? bust(24);
@@ -15055,7 +15114,7 @@ function symSvg(role, side, multi) {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 { const css = [];
-  for (const side of ['blue', 'red']) for (const role of ['infantry', 'tank', 'ifv', 'apc', 'mortar', 'artillery', 'mavic', 'fpv'])
+  for (const side of ['blue', 'red']) for (const role of ['infantry', 'tank', 'ifv', 'apc', 'car', 'pickup', 'mortar', 'artillery', 'mavic', 'fpv'])
     for (const multi of role === 'infantry' ? [false, true] : [false])
       css.push(`.u-sym.r-${role}.s-${side}${multi ? '.multi' : ''}{background-image:${symSvg(role, side, multi)}}`);
   const st = document.createElement('style'); st.textContent = css.join('\n'); document.head.appendChild(st); }
@@ -15240,7 +15299,7 @@ function mcShooters(m) {
 const _mcHitAt = new WeakMap();
 function mcRound(m, sh, aim, dist, T, delay, sound) {
   const mrad = (sh.kit === 'mg' ? (m._prone ? 1.4 : 2.6) + Math.min(5, T * 3) : (m._prone ? 1.8 : 2.8) + Math.min(13, T * 9))
-    * (manualCtl?.keys?.size && /[wasd]/.test([...manualCtl.keys].join('')) ? 1.8 : 1) * ((m._suppressedUntil ?? 0) > Date.now() ? 1.4 : 1) / morAcc(m);
+    * (manualCtl?.keys?.size && /[wasd]/.test([...manualCtl.keys].join('')) ? 1.8 : 1) * ((m._suppressedUntil ?? 0) > Date.now() ? 1.4 : 1) / morAcc(m) * (window.isCrewRole?.(m._role) ? 1.35 : 1);
   const sd = mrad / 1000 * dist + .15;
   let to = llAdd(aim, gauss() * sd, gauss() * sd);
   let wall = dist > 8 ? _firstBuildingOnLine(sh.from, to) : null;
@@ -16392,7 +16451,7 @@ setInterval(() => {
   for (const m of allMarkers) {
     const mis = m._mavicMission; if (m._role !== 'mavic' || !mis?.lostAt || now < mis.lostAt) continue;
     try { map.removeLayer(mis.droneMarker); if (mis.scanCircle) map.removeLayer(mis.scanCircle); if (mis.routeLine) map.removeLayer(mis.routeLine); } catch (e) {}
-    m._mavicMission = null; m._mavicCooldownUntil = now + 120000 * techMul(m) / TIME_SCALE;
+    m._mavicMission = null; m._mavicCooldownUntil = now + 120000 * techMul(m) / TIME_SCALE; window.mavicLost?.(m, mis);
     unitLog(m, `Mavic lost in flight (${crewInfo(m).flyer === 'mavic_pilot' ? 'interference' : 'flown by a less practised crewman'}) — readying the spare`);
     if (m._side === userSide || _adminAuthed) showToast('Mavic lost in flight — the crew is readying the spare drone', '#ef5350', 6000);
     if (activePanel === m) renderPanel();
@@ -16419,6 +16478,919 @@ setInterval(() => {
     return h.replace('<div class="hu-foot">', `<div class="hu-crew">${chips}${notes.length ? `<div class="hu-cn">${notes.join(' · ')}</div>` : ''}</div><div class="hu-foot">`);
   }; }
 GFX.crew = { crewInfo, crewFix, droneLinkOk, woodsCleared, vehSpawnSpot };
+
+// ═══ timed jobs with a bar: every job a unit is busy with shows how long is left — under the unit on the map and on
+// its card (antenna going up, a drone being readied or fetched, supplies being unloaded, handed over or carried) ═══
+const PROG = new Map();
+function progStart(m, key, label, ms) { let P = PROG.get(m); if (!P) PROG.set(m, P = new Map()); P.set(key, { label, t0: Date.now(), ms: Math.max(500, ms) }); progDraw(m); }
+function progSet(m, key, label, ms) { const p = PROG.get(m)?.get(key); if (!p) return progStart(m, key, label, ms ?? 1000); p.label = label; if (ms != null) { p.t0 = Date.now(); p.ms = Math.max(500, ms); } progDraw(m); }
+function progEnd(m, key) { const P = PROG.get(m); if (!P) return; P.delete(key); if (!P.size) PROG.delete(m); progDraw(m); }
+const progOf = m => [...(PROG.get(m)?.values() ?? [])];
+function progDraw(m) {
+  const el = m.getElement?.(); if (!el) return;
+  const list = progOf(m); let b = el.querySelector(':scope > .u-prog');
+  if (!list.length) { b?.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.className = 'u-prog'; b.innerHTML = '<i></i><span></span>'; el.appendChild(b); }
+  const p = list[0], left = Math.max(0, p.t0 + p.ms - Date.now()), f = 1 - left / p.ms;
+  b.firstChild.style.width = (f * 100).toFixed(1) + '%';
+  const txt = `${p.label} · ${Math.ceil(left / 1000)} s`; if (b.lastChild.textContent !== txt) b.lastChild.textContent = txt;
+}
+setInterval(() => { for (const m of PROG.keys()) { if (m._removed) { PROG.delete(m); continue; } progDraw(m); } }, 250);
+setInterval(() => { if (activePanel && PROG.has(activePanel) && document.querySelector('#unit-panel .hu-prog-v')) try { renderPanel(); } catch (e) {} }, 1000);
+{ const base = _restoreUnitDom; _restoreUnitDom = function (m) { base(m); try { progDraw(m); } catch (e) {} }; }
+
+// ═══ walkers: a crewman who leaves the team for a job (to set the antenna up, put the drone out, fetch supplies or a
+// landed drone) is drawn walking there and back; he is not drawn with the team meanwhile ═══
+const WALK = new Set();
+function walker(m, s, path, speed, onDone, carry) {
+  const side = m._side, B = window.CREW_BADGE?.[LEGACY[s?.role] ?? s?.role];
+  const html = `<div class="soldier-marker u-grp u-${side} w-walk" style="--gw:1.3;--gh:1.3"><div class="u-form"><div class="u-f" style="--x:0;--y:0;--r:0deg">${GFX.fig(side, 'op')}${B ? `<div class="u-dbadge u-crew" style="background:${B.bg}">${B.svg}</div>` : ''}</div></div>${carry ? `<div class="w-carry">${carry}</div>` : ''}</div>`;
+  const mk = L.marker(path[0], { interactive: false, keyboard: false, zIndexOffset: 400, icon: L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0], html }) }).addTo(map);
+  if (s) s.away = true; crewIcon(m);
+  const w = { mk, m, s, path: path.map(p => [...p]), i: 0, t: 0, speed, onDone, stopped: false };
+  w.iv = setInterval(() => {
+    if (w.stopped) return;
+    if (m._removed || (s && !s.alive)) { walkerStop(w); return; }
+    let step = w.speed * .1 * TIME_SCALE;
+    while (step > 0 && w.i < w.path.length - 1) {
+      const a = w.path[w.i], b = w.path[w.i + 1], L0 = segMeters(a, b) || .001, left = L0 * (1 - w.t);
+      if (step >= left) { step -= left; w.i++; w.t = 0; } else { w.t += step / L0; step = 0; }
+    }
+    const a = w.path[Math.min(w.i, w.path.length - 1)], b = w.path[Math.min(w.i + 1, w.path.length - 1)], q = [a[0] + (b[0] - a[0]) * w.t, a[1] + (b[1] - a[1]) * w.t];
+    mk.setLatLng(q);
+    const el = mk.getElement()?.querySelector('.soldier-marker'); if (el && segMeters(a, b) > .5) el.style.setProperty('--hd', bearingDeg(a, b) + 'deg');
+    if (w.i >= w.path.length - 1) { walkerStop(w, true); w.onDone?.(); }
+  }, 100);
+  WALK.add(w); return w;
+}
+function walkerStop(w, keepAway) {
+  if (w.stopped) return; w.stopped = true; clearInterval(w.iv); WALK.delete(w);
+  try { map.removeLayer(w.mk); } catch (e) {}
+  if (w.s && !keepAway) { w.s.away = false; crewIcon(w.m); }
+}
+const back = w => { if (w.s) { w.s.away = false; crewIcon(w.m); } };
+function crewIcon(m) { if (!m || m._removed) return; try { m.setIcon(soldierIcon(m._side, m._count, m._role, m._mangalHp ?? null)); } catch (e) {} }
+// the crewman for a job: the specialist if he is there and free, otherwise whoever is
+function crewFor(m, roles) {
+  const al = aliveSoldiers(m).filter(s => !s.away);
+  for (const r of roles) { const s = al.find(x => (LEGACY[x.role] ?? x.role) === r); if (s) return s; }
+  return al[al.length - 1] ?? null;
+}
+const WALK_V = 1.35;
+
+// ═══ antennas ═══
+// A drone team starts with an antenna kit, nothing set up. Its engineer (FPV) or technician (Mavic) puts the antenna
+// where it reaches furthest: up the nearest tree in a treeline (15 m), on the nearest roof in a village (7 m), or on
+// a telescopic mast in the open (5 m) — walking there, rigging it and walking back. A team that moves off leaves it
+// standing as a relay; its own team (or another of the side) can take it down again for the kit.
+// Enemy antennas captured: when our troops reach an enemy antenna with no enemy close by, they dismantle it — the
+// enemy loses that link at once — and keep it as a spare kit, which goes to the nearest friendly drone team short
+// of one (within 40 m). It is not used in place: the enemy knows where it is and what it transmits on.
+const ANT = new Map();
+const ANT_SVG = side => `<svg viewBox="0 0 24 30"><path d="M12 9V29M8 29h8M12 16l-4 13M12 16l4 13" stroke="#1b1d18" stroke-width="2.6" fill="none" stroke-linecap="round"/><path d="M12 9V29M8 29h8M12 16l-4 13M12 16l4 13" stroke="#c9cdc6" stroke-width="1.3" fill="none" stroke-linecap="round"/><path d="M5 10.5h14M7 7.2h10" stroke="#1b1d18" stroke-width="2.4"/><path d="M5 10.5h14M7 7.2h10" stroke="${side === 'red' ? '#ef6f62' : '#64a8ff'}" stroke-width="1.3"/><circle cx="12" cy="4" r="2.2" fill="${side === 'red' ? '#ef6f62' : '#64a8ff'}" stroke="#1b1d18" stroke-width="1"/></svg>`;
+function antMarker(rec) {
+  const sa = !rec.u, own = rec.side === userSide || _adminAuthed;
+  const tip = `${rec.side === userSide ? 'Our' : 'Enemy'} antenna · ${{ forest: 'tree', urban: 'roof', field: 'mast' }[rec.ter] ?? ''} ${rec.h} m${sa ? ' · relay (no team)' : ''}`;
+  return L.marker([rec.lat, rec.lng], { interactive: true, keyboard: false, zIndexOffset: 550, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="ant-mk ${rec.side}${sa ? ' sa' : ''}${own ? '' : ' foe'}" title="${tip}">${ANT_SVG(rec.side)}${rec.up ? '' : '<i class="ant-up"></i>'}</div>` }) });
+}
+function antDraw(rec) {
+  if (rec.mk) { try { map.removeLayer(rec.mk); } catch (e) {} rec.mk = null; }
+  const vis = rec.side === userSide || _adminAuthed || allMarkers.some(u => u._side === userSide && !u._removed && segMeters(markerPos(u), [rec.lat, rec.lng]) < 600);
+  if (!vis || rec.cap) return;
+  rec.mk = antMarker(rec).addTo(map);
+}
+// the team's link to its antenna (the arrays the signal code reads)
+function antLink(m, rec) {
+  antUnlink(m, true);
+  m._antennaHeightM = rec.h; m._antennaPos = L.latLng(rec.lat, rec.lng); m._outOfSignal = false;
+  const entry = { latlng: L.latLng(rec.lat, rec.lng), heightM: rec.h, terrain: rec.ter, marker: rec.mk, side: rec.side, unit: m, id: rec.id };
+  droneAntennas.push(entry); m._antennaEntry = entry;
+}
+function antUnlink(m, quiet) {
+  const e = m._antennaEntry; if (e) { const i = droneAntennas.indexOf(e); if (i >= 0) droneAntennas.splice(i, 1); }
+  m._antennaEntry = null; m._antennaHeightM = null; m._antennaPos = null; m._outOfSignal = false;
+}
+function antRelay(rec) {
+  for (let i = standaloneAntennas.length - 1; i >= 0; i--) if (standaloneAntennas[i].id === rec.id) standaloneAntennas.splice(i, 1);
+  if (!rec.u && !rec.cap) standaloneAntennas.push({ id: rec.id, latlng: L.latLng(rec.lat, rec.lng), heightM: rec.h, terrain: rec.ter, marker: rec.mk, side: rec.side, abandonedAt: rec.ts ?? Date.now() });
+}
+function antApply(id, v) {
+  const old = ANT.get(id);
+  if (!v) { if (old) { if (old.mk) try { map.removeLayer(old.mk); } catch (e) {} ANT.delete(id); antRelay({ ...old, cap: 1 }); const t = allMarkers.find(u => u._antennaEntry?.id === id); if (t) antUnlink(t); } return; }
+  const rec = { ...v, id }; if (old?.mk) try { map.removeLayer(old.mk); } catch (e) {}
+  ANT.set(id, rec); antDraw(rec); antRelay(rec);
+  const team = rec.u ? allMarkers.find(u => u._uid === rec.u) : null;
+  if (rec.cap) {                                                     // taken by the other side
+    const t = allMarkers.find(u => u._antennaEntry?.id === id); if (t) antUnlink(t);
+    if (rec.side === userSide && !old?.cap) showToast('Our antenna was captured by the enemy — the team has lost that link', '#ef5350', 7000);
+    return;
+  }
+  if (team && team._antennaEntry?.id !== id && (team._side === userSide || _adminAuthed || rec.side !== userSide)) antLink(team, rec);
+  else if (!team) { const t = allMarkers.find(u => u._antennaEntry?.id === id); if (t) antUnlink(t); }
+  if (team?._antennaEntry) team._antennaEntry.marker = rec.mk;
+}
+const antPut = (rec) => { const { mk, ...r } = rec; kPut('ant', rec.id, r); };
+// where the antenna goes: the nearest tree in a treeline, roof in a village, otherwise a mast by the team
+function antSite(m) {
+  const p = markerPos(m), G = RV.grids, pad = 55 / 111320;
+  let best = null, bd = 1e9;
+  for (const b of [...(G?.houses?.inBox(p[0] - pad, p[1] - pad * 1.5, p[0] + pad, p[1] + pad * 1.5) ?? []), ...(G?.bld?.inBox(p[0] - pad, p[1] - pad * 1.5, p[0] + pad, p[1] + pad * 1.5) ?? [])]) {
+    if (!_bldUp(b.ring)) continue; const c = GFX.bldInfo(b).c, d = segMeters(p, c); if (d < bd && d <= 55) { bd = d; best = { lat: c[0], lng: c[1], h: 7, ter: 'urban', what: 'roof', d }; }
+  }
+  if (!best) for (let r = 0; r <= 50 && !best; r += 4) for (let k = 0; k < Math.max(1, r * 1.3); k++) {
+    const a = k / Math.max(1, r * 1.3) * 6.283, q = llAdd(p, Math.cos(a) * r, Math.sin(a) * r);
+    if (terrainAt(q) === 'forest' && !(woodsCleared(q) >= .5)) { best = { lat: q[0], lng: q[1], h: 15, ter: 'forest', what: 'tree', d: r }; break; }
+  }
+  if (!best) { const q = llAdd(p, 5, 6); best = { lat: q[0], lng: q[1], h: 5, ter: 'field', what: 'mast', d: 8 }; }
+  return best;
+}
+function antStart(m) {
+  if (!CREW[m._role] || m._detail) return;
+  if (m._antennaHeightM) { showToast('The antenna is already up', '#888'); return; }
+  if (PROG.get(m)?.has('ant')) return;
+  if (movingMarkers.has(m)) { showToast('Stop the team before setting up the antenna', '#ffa726'); return; }
+  if (!(m._antKits > 0)) { showToast('No antenna kit — bring one with a supply run', '#ef5350', 6000); return; }
+  const S = antSite(m), s = crewFor(m, m._role === 'fpv' ? ['fpv_engineer', 'fpv_navigator', 'fpv_pilot'] : ['mavic_tech', 'mavic_observer', 'mavic_pilot']);
+  if (!s) return;
+  const work = { forest: 45000, urban: 60000, field: 40000 }[S.ter] * crewSetupMul(m), walkMs = S.d / WALK_V * 1000 / TIME_SCALE;
+  const who = SOLDIER_ROLES[LEGACY[s.role] ?? s.role]?.label ?? 'Crewman', doing = { forest: 'climbing the tree', urban: 'up on the roof', field: 'raising the mast' }[S.ter];
+  m._antKits--; m._antJob = { S };
+  progStart(m, 'ant', `${who} to the ${S.what}`, walkMs * 2 + work / TIME_SCALE);
+  const home = markerPos(m), site = [S.lat, S.lng];
+  m._antJob.w = walker(m, s, [home, site], WALK_V, () => {
+    progSet(m, 'ant', `${who} ${doing}`);
+    m._antJob.tmr = setTimeout(() => {
+      const id = 'a' + Math.random().toString(36).slice(2, 10), rec = { id, side: m._side, lat: S.lat, lng: S.lng, h: S.h, ter: S.ter, u: m._uid, up: 1, ts: Date.now() };
+      ANT.set(id, rec); antDraw(rec); antLink(m, rec); antPut(rec);
+      progSet(m, 'ant', `${who} coming back`);
+      m._antJob.w = walker(m, s, [site, markerPos(m)], WALK_V, () => { back(m._antJob?.w ?? { s }); progEnd(m, 'ant'); m._antJob = null;
+        unitLog(m, `Antenna up on a ${S.what} (${S.h} m) · signal ~${(droneSignalRangeM(m) / 1000).toFixed(1)} km`);
+        if (m._side === userSide) showToast(`Antenna up on a ${S.what} (${S.h} m) — the team can fly now`, '#66bb6a');
+        if (activePanel === m) { showPanelRange(m); renderPanel(); } });
+    }, work / TIME_SCALE);
+  }, '📡');
+  unitLog(m, `${who} setting up the antenna on a ${S.what} ${Math.round(S.d)} m away`);
+  if (activePanel === m) renderPanel();
+}
+function antCancel(m) {
+  const j = m._antJob; if (!j) return;
+  clearTimeout(j.tmr); if (j.w) walkerStop(j.w);
+  if (!m._antennaHeightM) m._antKits = (m._antKits ?? 0) + 1;
+  m._antJob = null; progEnd(m, 'ant'); if (activePanel === m) renderPanel();
+}
+// taking it down again (the team's own, or a relay of the side close by) gives the kit back
+function antNear(m, r = 60) { const p = markerPos(m); return [...ANT.values()].find(a => a.side === m._side && !a.cap && (a.u === m._uid || !a.u) && segMeters(p, [a.lat, a.lng]) <= r) ?? null; }
+function antTakeDown(m) {
+  const a = antNear(m); if (!a) { showToast('No antenna of ours within 60 m', '#888'); return; }
+  const s = crewFor(m, m._role === 'fpv' ? ['fpv_engineer', 'fpv_navigator', 'fpv_pilot'] : ['mavic_tech', 'mavic_observer', 'mavic_pilot']); if (!s) return;
+  const d = segMeters(markerPos(m), [a.lat, a.lng]), ms = (d / WALK_V * 2 * 1000 + 25000 * crewSetupMul(m)) / TIME_SCALE;
+  progStart(m, 'ant', 'Taking the antenna down', ms);
+  walker(m, s, [markerPos(m), [a.lat, a.lng]], WALK_V, () => setTimeout(() => {
+    kPut('ant', a.id, null); antApply(a.id, null);
+    const w = walker(m, s, [[a.lat, a.lng], markerPos(m)], WALK_V, () => { back(w); progEnd(m, 'ant'); m._antKits = (m._antKits ?? 0) + 1; unitLog(m, 'Antenna taken down — kit packed'); if (activePanel === m) { showPanelRange(m); renderPanel(); } }, '📡');
+  }, 25000 * crewSetupMul(m) / TIME_SCALE));
+}
+// a team that moves off leaves its antenna standing as a relay
+{ const base = assignRoute;
+  assignRoute = function (marker) {
+    if (marker?._antennaEntry?.id && ANT.has(marker._antennaEntry.id)) {
+      const rec = ANT.get(marker._antennaEntry.id); antUnlink(marker); rec.u = null; rec.ts = Date.now(); antDraw(rec); antRelay(rec); antPut(rec);
+      unitLog(marker, 'Moved off — the antenna stays up as a relay');
+    }
+    if (marker?._antJob) antCancel(marker);
+    return base.apply(this, arguments);
+  }; }
+// capture: our troops reach an enemy antenna with no enemy near it
+setInterval(() => {
+  if (!userSide) return;
+  for (const a of ANT.values()) {
+    if (a.side === userSide || a.cap) continue;
+    antDraw(a);                                                       // seen once our troops are close
+    const p = [a.lat, a.lng];
+    const foe = allMarkers.some(u => u._side === a.side && !u._removed && !u._surrendered && segMeters(markerPos(u), p) < 60);
+    if (foe) continue;
+    const taker = allMarkers.find(u => u._side === userSide && !u._removed && isFoot(u) && !u._surrendered && segMeters(markerPos(u), p) < 25);
+    if (!taker) continue;
+    a.cap = userSide; antPut({ ...a, cap: userSide }); antDraw(a); antRelay(a);
+    taker._antKits = (taker._antKits ?? 0) + 1;
+    unitLog(taker, 'Captured an enemy antenna — dismantled, kept as a spare kit');
+    showToast(`${ROLES[taker._role]?.label ?? 'Our unit'} captured an enemy antenna — dismantled and kept as a spare kit`, '#69f0ae', 6000);
+    setTimeout(() => kPut('ant', a.id, null), 15000);
+  }
+  // spare kits carried by other units go to a drone team of ours that has none (within 40 m)
+  for (const u of allMarkers) {
+    if (!(u._antKits > 0) || (CREW[u._role] && !u._detail && u._antKits <= 1) || u._side !== userSide) continue;
+    const t = allMarkers.find(o => o !== u && o._side === u._side && CREW[o._role] && !o._detail && !(o._antKits > 0) && !o._antennaHeightM && segMeters(markerPos(o), markerPos(u)) < 40);
+    if (t) { u._antKits--; t._antKits = (t._antKits ?? 0) + 1; unitLog(t, 'Received a spare antenna kit'); if (t._side === userSide) showToast('A drone team received a spare antenna kit', '#69f0ae'); }
+  }
+}, 1500);
+// keyed records in the shared world store: antennas and supply dumps
+const KREC = { ant: antApply, cache: (id, v) => cacheApply(id, v) };
+function kPut(kind, key, rec) {
+  if (WORLD.mode === 'fb' && typeof _fbDb !== 'undefined' && _fbDb) _fbDb.ref('w_' + kind + '/' + key).set(rec ? { ...rec, ts: rec.ts ?? Date.now() } : null).catch(() => {});
+  else { const S = (WORLD.local[kind] ??= {}); if (rec) S[key] = { ...rec }; else delete S[key]; WORLD.dirty = true; }
+}
+{ const iv = setInterval(() => {
+  if (!WORLD.mode || !allMarkers.length) return; clearInterval(iv);
+  if (WORLD.mode === 'fb') for (const kind of ['ant', 'cache']) {
+    const r = _fbDb.ref('w_' + kind);
+    r.on('child_added', ch => KREC[kind](ch.key, ch.val())); r.on('child_changed', ch => KREC[kind](ch.key, ch.val())); r.on('child_removed', ch => KREC[kind](ch.key, null));
+  } else {
+    try { const d = JSON.parse(localStorage.getItem('world_v1') || '{}'); for (const kind of ['ant', 'cache']) { WORLD.local[kind] = d[kind] ?? {}; for (const id in WORLD.local[kind]) KREC[kind](id, WORLD.local[kind][id]); } } catch (e) {}
+  }
+}, 600); }
+
+// ═══ FPV: readying a drone. With the antenna up, the engineer takes a drone out to a launch spot 15–20 m from the team
+// (open ground, on the side away from the enemy), sets it down, powers it on, arms the warhead and runs his checks,
+// then walks back; the drone sits there ready and the pilot takes it up when a target is chosen. No engineer: the
+// navigator or the pilot does it, much slower. ═══
+const FPV_STEPS = [['Setting the drone down', 4000], ['Powering on — link & video', 5000], ['Arming the warhead', 10000], ['Pre-flight checks', 6000]];
+function fpvPadSpot(m) {
+  const p = markerPos(m), th = nearestThreat(m), away = th ? bearingDeg(th, p) : (m._heading ?? 0) + 180;
+  for (const r of [18, 15, 22, 12, 26]) for (const da of [0, 35, -35, 70, -70, 110, -110, 180]) {
+    const a = (away + da) * D2R, q = llAdd(p, Math.cos(a) * r, Math.sin(a) * r);
+    if (pointInBoundary(q[0], q[1]) && terrainAt(q) !== 'urban' && !waterAt(q) && !(terrainAt(q) === 'forest' && !(woodsCleared(q) >= .5))) return q;
+  }
+  return llAdd(p, 10, 0);
+}
+const padIcon = () => L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="fpv-pad" title="FPV drone armed and ready"><svg viewBox="0 0 48 48" width="22" height="22">${_svgQuad(24, 24, .95, '#1d2023', true, true)}<path d="M24 2 L28 8 L20 8 Z" fill="#ef5350"/></svg></div>` });
+function fpvPrep(m, auto) {
+  if (m._role !== 'fpv' || m._detail || m._fpvPad || PROG.get(m)?.has('fpv')) return;
+  if (!(m._drones > 0)) { if (!auto) showToast('No drones left — bring some with a supply run', '#ef5350'); return; }
+  if (!needLink(m, 'FPV', auto)) return;
+  const s = crewFor(m, ['fpv_engineer', 'fpv_navigator', 'fpv_pilot']); if (!s) return;
+  const role = LEGACY[s.role] ?? s.role, mul = role === 'fpv_engineer' ? (crewInfo(m).flyer === 'fpv_engineer' ? 1.3 : 1) : 2.2;
+  const pad = fpvPadSpot(m), home = markerPos(m), d = segMeters(home, pad), walkMs = d / WALK_V * 1000 / TIME_SCALE;
+  const total = walkMs * 2 + FPV_STEPS.reduce((t, [, ms]) => t + ms, 0) * mul / TIME_SCALE;
+  const who = SOLDIER_ROLES[role]?.label ?? 'Crewman';
+  m._fpvJob = { auto };
+  progStart(m, 'fpv', `${who} taking a drone out`, total);
+  m._fpvJob.w = walker(m, s, [home, pad], WALK_V, () => {
+    m._fpvJob.mk = L.marker(pad, { interactive: false, keyboard: false, zIndexOffset: 380, icon: padIcon() }).addTo(map);
+    let k = 0;
+    const next = () => {
+      if (!m._fpvJob || m._removed) return;
+      if (k < FPV_STEPS.length) { const [lbl, ms] = FPV_STEPS[k++]; progSet(m, 'fpv', `${who}: ${lbl.toLowerCase()}`); m._fpvJob.tmr = setTimeout(next, ms * mul / TIME_SCALE); return; }
+      progSet(m, 'fpv', `${who} walking back`);
+      m._fpvJob.w = walker(m, s, [pad, markerPos(m)], WALK_V, () => {
+        back(m._fpvJob.w); progEnd(m, 'fpv');
+        m._fpvPad = { lat: pad[0], lng: pad[1] }; m._fpvPadMk = m._fpvJob.mk; m._fpvPadMk?.getElement()?.querySelector('.fpv-pad')?.classList.add('ready');
+        const a = m._fpvJob.auto; m._fpvJob = null;
+        unitLog(m, 'FPV drone armed and ready on the launch spot');
+        if (activePanel === m) renderPanel();
+        if (a) fpvAutoLaunch(m);
+        else if (m._side === userSide || _adminAuthed) { showToast('FPV ready on the launch spot — choose the target', '#ffa726'); if (activePanel === m || selectedMarkers.has(m)) enterFPVTargetMode(m); }
+      });
+    };
+    next();
+  }, '✈');
+  unitLog(m, `${who} readying a drone (${Math.round(total / 1000)} s)`);
+  if (activePanel === m) renderPanel();
+}
+function fpvCancel(m) {
+  const j = m._fpvJob; if (!j) return;
+  clearTimeout(j.tmr); if (j.w) walkerStop(j.w); if (j.mk) try { map.removeLayer(j.mk); } catch (e) {}
+  m._fpvJob = null; progEnd(m, 'fpv'); if (activePanel === m) renderPanel();
+}
+function fpvPadClear(m) { if (m._fpvPadMk) try { map.removeLayer(m._fpvPadMk); } catch (e) {} m._fpvPadMk = null; m._fpvPad = null; }
+function fpvAutoLaunch(m) {
+  const from = [m._fpvPad.lat, m._fpvPad.lng], R = droneSignalRangeM(m), now = Date.now();
+  const t = findEnemiesInRange(m, R / 1000).filter(e => e._spottedUntil > now).sort((a, b) => segMeters(from, markerPos(a)) - segMeters(from, markerPos(b)))[0];
+  if (t) executeFPVStrike(m, t); else if (m._side === userSide) showToast('FPV ready — no spotted target in reach', '#ffa726');
+}
+// the old one-click strike now goes through the drone on the launch spot
+{ const base = enterFPVStrike;
+  enterFPVStrike = function (m) {
+    if (m?._role !== 'fpv') return base.apply(this, arguments);
+    if (m._detail) return;
+    if (m._fpvPad) { if (!needLink(m, 'FPV strike')) return; exitCombatMode(); enterFPVTargetMode(m); closePanel(); return; }
+    fpvPrep(m, !window._userAct);
+  }; }
+for (const fn of ['executeFPVStrike', 'executeFPVPointStrike']) {
+  const base = window[fn] ?? (fn === 'executeFPVStrike' ? executeFPVStrike : executeFPVPointStrike);
+  const wrapped = function (pilot) {
+    const d0 = pilot?._drones, r = base.apply(this, arguments);
+    if (pilot && pilot._drones < d0) { fpvPadClear(pilot); if (activePanel === pilot) renderPanel(); }
+    return r;
+  };
+  if (fn === 'executeFPVStrike') executeFPVStrike = wrapped; else executeFPVPointStrike = wrapped;
+}
+
+// ═══ the crew one by one: click a figure of a drone team to pick that man (Shift adds), then move him, put him in a
+// fight or take manual control like any rifleman. A man away from his team is away from his job too (no engineer
+// at the team: drones take longer, and so on). His rifle is the same, his shooting is not an infantryman's. ═══
+window.isCrewRole = r => !!CREW[r];
+function crewSoldiers(m) { const order = CREW[m._role] ?? []; return aliveSoldiers(m).filter(s => !s.away).sort((a, b) => ((order.indexOf(LEGACY[a.role] ?? a.role) + 9) % 9) - ((order.indexOf(LEGACY[b.role] ?? b.role) + 9) % 9)); }
+window.crewKits = m => crewSoldiers(m).map(s => LEGACY[s.role] ?? s.role);
+window.figSoldiers = m => CREW[m._role] ? crewSoldiers(m) : aliveSoldiers(m).filter(s => !s.away);
+{ const base = detachSoldiers;
+  detachSoldiers = function (m) {
+    const nm = base.apply(this, arguments);
+    if (nm && nm !== m && CREW[m._role]) {
+      Object.assign(nm, { _drones: 0, _maxDrones: 0, _antKits: 0, _mavicBatts: 0, _mavicSpares: 0, _autoBatterySwap: false, _mavicBattery: 0, _detail: true, _continuousRecon: false });
+      crewFix(nm); crewIcon(nm); crewIcon(m);
+      unitLog(nm, `${crewSoldiers(nm).map(s => SOLDIER_ROLES[LEGACY[s.role] ?? s.role]?.label ?? 'crewman').join(', ')} away from the team`);
+    }
+    return nm;
+  }; }
+{ const base = _mcKind; _mcKind = function (m) { return CREW[m._role] && m._detail ? 'foot' : base.apply(this, arguments); }; }
+{ const base = _mergeInto; _mergeInto = function (root, o) { const r = base.apply(this, arguments); if (CREW[root?._role]) { crewFix(root); crewIcon(root); } return r; }; }
+
+// ═══ order buttons for all of this ═══
+Object.assign(ORD, {
+  'fpv-prep': ['drone', 'Ready drone', 'F'], 'fpv-cancel': ['stop', 'Stop', ''], 'ant-take': ['antenna', 'Take down', ''], 'ant-cancel': ['stop', 'Stop', ''],
+  'mz-cam': ['aim', 'Camera', 'C'], 'mz-auto': ['repeat', 'Auto recon', 'C'], 'mz-keep': ['battery', 'Keep on', 'K'], 'mz-fetch': ['run', 'Fetch drone', 'R'],
+  'sup-unload': ['crate', 'Unload', 'U'], 'sup-give': ['crate', 'Hand over', 'G'], 'sup-home': ['route', 'Go home', 'H'], 'sup-fetch': ['crate', 'Fetch supplies', 'J'],
+});
+const DRONE_ACT = /_pa\('(fpv-strike|establish-antenna|cancel-antenna|remove-antenna|scan|mavic-[a-z-]+|patrol|relaunch-patrol|toggle-recon|toggle-auto-batt|supply-drones|supply-battery|bda-start|abort-mavic|convoy-route-[a-z]+)'\)/;
+const GUN_ACT = /_pa\('(direct-fire|burst-fire-mode|ammo-ap|ammo-he|attack|attack-sel|suppress|suppress-sel|fire-mode-[a-z]+|disengage|disengage-def)'\)/;
+function dropButtons(html, re) { const t = document.createElement('template'); t.innerHTML = html; for (const b of [...t.content.querySelectorAll('button')]) if (re.test(b.getAttribute('onclick') || '')) b.remove(); return t.innerHTML; }
+{ const base = _buildActTab;
+  _buildActTab = function (m, now, moving) {
+    let h = base.apply(this, arguments);
+    try {
+      if (CREW[m._role] && m._detail) h = dropButtons(h, DRONE_ACT);
+      else if (CREW[m._role]) h = crewButtons(m, h, moving);
+      if (VEHICLE_GUN[m._role]?.none) h = dropButtons(h, GUN_ACT);
+      h += supplyButtons(m, moving);
+    } catch (e) { console.warn('panel', e); }
+    return h;
+  }; }
+function crewButtons(m, h, moving) {
+  // the antenna buttons are the new process's
+  h = h.replace(/_pa\('establish-antenna'\)/g, "_pa('establish-antenna')").replace(/_pa\('remove-antenna'\)/g, "_pa('ant-take')").replace(/_pa\('cancel-antenna'\)/g, "_pa('ant-cancel')");
+  let x = '';
+  if (m._antJob) x += _pb('Setting up the antenna…', '📡', 'tac', "_pa('ant-cancel')");
+  else if (!m._antennaHeightM) {
+    const near = antNear(m);
+    if (near && !near.u) x += _pb('Take down the relay antenna nearby (kit back)', '📡', 'tac', "_pa('ant-take')");
+    if (!/establish-antenna/.test(h)) x += _pb(m._antKits > 0 ? 'Set up the antenna' : 'No antenna kit', '📡', 'tac', "_pa('establish-antenna')", !(m._antKits > 0) || moving);
+  }
+  if (m._role === 'fpv') {
+    if (m._fpvJob) { h = h.replace(/_pa\('fpv-strike'\)/, "_pa('fpv-cancel')"); }
+    else if (!m._fpvPad) h = h.replace(/_pa\('fpv-strike'\)/, "_pa('fpv-prep')");
+  }
+  if (m._role === 'mavic') x += mavicButtons(m);
+  return h + x;
+}
+{ const base = window._pa;
+  window._pa = function (action) {
+    const m = activePanel;
+    window._userAct = true;
+    try {
+      if (m && CREW[m._role]) {
+        if (action === 'establish-antenna') { antStart(m); return; }
+        if (action === 'ant-take') { antTakeDown(m); return; }
+        if (action === 'ant-cancel') { antCancel(m); return; }
+        if (action === 'fpv-prep') { fpvPrep(m, false); return; }
+        if (action === 'fpv-cancel') { fpvCancel(m); return; }
+        if (m._role === 'mavic' && mavicAction(m, action)) return;
+      }
+      if (m && supplyAction(m, action)) return;
+      return base.apply(this, arguments);
+    } finally { window._userAct = false; }
+  }; }
+
+// ═══ Mavic recon of a zone. With the antenna up and a zone drawn, the drone flies to the point from which the zone is
+// best seen (its middle, or the point inside it closest to all of it), climbs to ~250 m and starts working the camera:
+// a wide look at a stretch of the zone (low zoom, wide field of view) for a couple of seconds, then zoom in on the
+// treelines and buildings inside it — where troops hide; open fields give them away at a glance — then zoom out and
+// move the camera on. It keeps going round the zone until the battery is down to what it needs to get home, then
+// comes back by itself. The player can keep it on station instead: it then lands short, where the battery runs out,
+// and a crewman has to walk out and bring it back. The camera can be taken over (aim with the mouse, wheel to zoom,
+// WASD to move the drone) and handed back to the automatic cycle where it left off.
+// Field of view: wide 1× (~70°), zoom 7× (~12°), 28× (~3°); what is in the picture and how sharp decides what is found. ═══
+const MZ = { ALT: 250, CLIMB: 8, ZOOMS: [{ n: '1×', fov: 70 }, { n: '7×', fov: 12 }, { n: '28×', fov: 3 }], WIDE_S: 2600, ZOOM_S: 3200 };
+const kxOf = lat => 111320 * Math.cos(lat * D2R);
+function zoneSamples(poly, sp) {
+  let s = 90, w = 180, n = -90, e = -180; for (const p of poly) { s = Math.min(s, p[0]); n = Math.max(n, p[0]); w = Math.min(w, p[1]); e = Math.max(e, p[1]); }
+  const dLat = sp / 111320, dLng = sp / kxOf((s + n) / 2), out = [];
+  for (let la = s + dLat / 2; la < n; la += dLat) for (let ln = w + dLng / 2; ln < e; ln += dLng) if (pointInPoly([la, ln], poly)) out.push([la, ln]);
+  return out.length ? out : [polygonCentroid(poly)];
+}
+// the observation point: inside the zone, nearest on average to all of it (the centroid if that is inside)
+function zoneBest(poly) {
+  const pts = zoneSamples(poly, 70), c = polygonCentroid(poly);
+  const score = q => pts.reduce((t, p) => t + Math.hypot(segMeters(q, p), MZ.ALT), 0);
+  let best = pointInPoly(c, poly) ? c : pts[0], bs = score(best);
+  for (const q of pts.filter((_, i) => i % 3 === 0)) { const v = score(q); if (v < bs * .97) { bs = v; best = q; } }
+  return best;
+}
+// the camera's programme: wide looks covering the zone (treelines and buildings first), zooms on the cover inside each
+function zonePlan(poly, from) {
+  const pts = zoneSamples(poly, 55).map(p => { const t = terrainAt(p); return { p, pr: t === 'forest' || t === 'urban' ? 2 : 1, t }; });
+  const left = new Set(pts), steps = [];
+  while (left.size) {
+    let c = null; for (const q of left) if (!c || q.pr > c.pr) c = q;
+    const near = [...left].filter(q => segMeters(q.p, c.p) <= 140); near.forEach(q => left.delete(q));
+    const zooms = []; for (const q of near.filter(q => q.pr === 2).sort((a, b) => segMeters(a.p, c.p) - segMeters(b.p, c.p))) if (zooms.length < 4 && zooms.every(z => segMeters(z, q.p) > 55)) zooms.push(q.p);
+    steps.push({ c: c.p, pr: near.some(q => q.pr === 2) ? 2 : 1, zooms });
+  }
+  // cover first, then the open ground; going round the drone
+  steps.sort((a, b) => (b.pr - a.pr) || (bearingDeg(from, a.c) - bearingDeg(from, b.c)));
+  const seq = []; for (const s of steps) { seq.push({ k: 0, p: s.c }); for (const z of s.zooms) seq.push({ k: 1, p: z }); }
+  return seq;
+}
+// the picture on the ground: an ellipse around the aim point, stretched along the line of sight
+function camShape(drone, aim, zi) {
+  const d = Math.max(1, segMeters(drone, aim)), slant = Math.hypot(d, MZ.ALT), hw = slant * Math.tan(MZ.ZOOMS[zi].fov / 2 * D2R);
+  const elev = Math.atan2(MZ.ALT, d), along = hw / Math.max(.25, Math.sin(elev)), br = bearingDeg(drone, aim) * D2R, pts = [];
+  for (let i = 0; i < 28; i++) { const a = i / 28 * 6.283, u = Math.cos(a) * along, v = Math.sin(a) * hw; pts.push(llAdd(aim, u * Math.cos(br) - v * Math.sin(br), u * Math.sin(br) + v * Math.cos(br))); }
+  return { pts, hw, along, slant };
+}
+function inShape(p, aim, drone, sh) {
+  const br = bearingDeg(drone, aim) * D2R, dy = (p[0] - aim[0]) * 111320, dx = (p[1] - aim[1]) * kxOf(aim[0]);
+  const u = dy * Math.cos(br) + dx * Math.sin(br), v = -dy * Math.sin(br) + dx * Math.cos(br);
+  return (u * u) / (sh.along * sh.along) + (v * v) / (sh.hw * sh.hw) <= 1;
+}
+// chance per second to pick a unit out of the picture: sharper picture (smaller footprint), less cover → likelier
+function camSpot(m, e, sh, zi) {
+  const ep = markerPos(e), ter = terrainAt(ep);
+  const sharp = Math.min(1, 55 / sh.hw) * (VEHICLE_ARMOR[e._role] ? 2.2 : 1) * (movingMarkers.has(e) ? 1.6 : 1);
+  const cover = ter === 'forest' ? (zi ? .5 : .16) : ter === 'urban' ? (zi ? .62 : .32) : 1;
+  return Math.min(.97, .9 * sharp * cover * (1 - (FORT_COVER.detection[e._fortLevel ?? 0] ?? 0)) * (e._prone ? (zi ? .8 : .55) : 1) * weatherFactor * mavicEye(m));
+}
+function mzLayers(mis) { if (!mis.fp) { mis.fp = L.polygon([[0, 0], [0, 0], [0, 0]], { pane: 'routeFx', color: '#26c6da', weight: 1.6, fillOpacity: .1, interactive: false, className: 'mz-fp' }).addTo(map); mis.ray = L.polyline([[0, 0], [0, 0]], { pane: 'routeFx', color: '#26c6da', weight: 1, opacity: .55, dashArray: '3 5', interactive: false }).addTo(map); } }
+function mzClean(mis) { for (const k of ['fp', 'ray', 'droneMarker', 'scanCircle', 'landMk']) if (mis?.[k]) try { map.removeLayer(mis[k]); } catch (e) {} if (mis) { mis.fp = mis.ray = null; } }
+const mavicFlyable = m => !m._mavicDown && !m._mavicMission && (m._mavicSpares ?? 1) >= 0 && !m._mavicNoDrone;
+function zoneStart(m) {
+  const poly = m._mavicAorPoly; if (!poly?.length) return;
+  if (!needLink(m, 'Mavic')) return;
+  if (m._mavicDown) { showToast('The drone is still out where it landed — fetch it first', '#ffa726'); return; }
+  if (m._mavicNoDrone) { showToast('No Mavic left — bring a spare with a supply run', '#ef5350'); return; }
+  if (m._mavicCooldownUntil > Date.now()) { showToast(`Battery change — ${Math.ceil((m._mavicCooldownUntil - Date.now()) / 1000)} s`, '#888'); return; }
+  const home = markerPos(m), best = zoneBest(poly), need = mavicFlightBattCost(segMeters(home, best)) * 2 + MAVIC_BATT_SAFETY + 3;
+  if (m._mavicBattery < need) { showToast('Not enough battery for the zone and back', '#ef5350'); return; }
+  const go = () => {
+    const mis = { type: 'zone2', phase: 'z-out', lat: home[0], lng: home[1], homeLat: home[0], homeLng: home[1], dstLat: best[0], dstLng: best[1], alt: 0,
+      plan: zonePlan(poly, best), si: 0, stepEnd: 0, zi: 0, aim: best, keep: false, warned: false, manual: false, seen: 0,
+      droneMarker: L.marker(home, { icon: mavicDroneIcon(), zIndexOffset: 300 }).addTo(map).bindTooltip('Taking off', { permanent: true, className: 'fpv-eta-tip', direction: 'right', offset: [8, 0] }) };
+    if (Math.random() < mavicLossP(m)) mis.lostAt = Date.now() + 15000 + Math.random() * 90000;   // interference / a mistake on the sticks
+    m._mavicMission = mis; m._mavicSet = true;
+    unitLog(m, `Zone recon: flying to the observation point ${fmtDist(segMeters(home, best))} away`);
+    if (activePanel === m) renderPanel();
+  };
+  if (m._mavicSet) go();
+  else {                                                            // first flight since the antenna went up: the technician readies the drone
+    const ms = 14000 * techMul(m) / TIME_SCALE; progStart(m, 'mav', 'Pre-flight: props, battery, link', ms);
+    m._mavicPre = setTimeout(() => { progEnd(m, 'mav'); m._mavicPre = null; go(); }, ms);
+  }
+}
+function mzTick() {
+  const now = Date.now(), dt = .1, gdt = dt * TIME_SCALE;               // game seconds this tick
+  for (const m of allMarkers) {
+    const mis = m._mavicMission; if (m._role !== 'mavic' || mis?.type !== 'zone2') continue;
+    if (m._removed) { mzClean(mis); continue; }
+    if (!mis.phase.startsWith('z-')) { mzClean({ fp: mis.fp, ray: mis.ray }); mis.fp = mis.ray = null; continue; }   // taken over by the old return code
+    const here = [mis.lat, mis.lng], home = [mis.homeLat, mis.homeLng];
+    const fly = (dst, v) => { const d = segMeters(here, dst), st = v * dt * TIME_SCALE; m._mavicBattery = Math.max(0, m._mavicBattery - mavicFlightBattCost(Math.min(d, st)));
+      if (d <= st) { mis.lat = dst[0]; mis.lng = dst[1]; return true; } mis.lat += (dst[0] - mis.lat) * st / d; mis.lng += (dst[1] - mis.lng) * st / d; return false; };
+    const tip = t => { if (mis.droneMarker.getTooltip()?.getContent() !== t) mis.droneMarker.setTooltipContent(t); };
+    if (mis.phase === 'z-out') {
+      mis.alt = Math.min(60, mis.alt + MZ.CLIMB * gdt);
+      if (fly([mis.dstLat, mis.dstLng], MAVIC_SPD)) mis.phase = 'z-climb';
+      tip(`To the zone · ${fmtDist(segMeters([mis.lat, mis.lng], [mis.dstLat, mis.dstLng]))}`);
+    } else if (mis.phase === 'z-climb') {
+      mis.alt = Math.min(MZ.ALT, mis.alt + MZ.CLIMB * gdt); m._mavicBattery = Math.max(0, m._mavicBattery - MAVIC_HOVER_BATT_PER_SEC * gdt * 1.3);
+      tip(`Climbing ${Math.round(mis.alt)}/${MZ.ALT} m`);
+      if (mis.alt >= MZ.ALT) { mis.phase = 'z-scan'; mis.stepEnd = 0; unitLog(m, `On station at ${MZ.ALT} m — scanning the zone`); if (activePanel === m) renderPanel(); }
+    } else if (mis.phase === 'z-scan') {
+      m._mavicBattery = Math.max(0, m._mavicBattery - MAVIC_HOVER_BATT_PER_SEC * gdt);
+      if (mis.manual) { const k = MZ.keys; if (k?.size) { const ix = (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), iy = (k.has('w') ? 1 : 0) - (k.has('s') ? 1 : 0); if (ix || iy) { const q = llAdd([mis.lat, mis.lng], iy * 10 * dt, ix * 10 * dt); m._mavicBattery -= mavicFlightBattCost(1); mis.lat = q[0]; mis.lng = q[1]; } } }
+      else if (now >= mis.stepEnd) {                                // next look of the programme
+        if (!mis.plan.length) mis.plan = zonePlan(m._mavicAorPoly, [mis.lat, mis.lng]);
+        const s = mis.plan[mis.si % mis.plan.length]; mis.si++;
+        mis.aim = s.p; mis.zi = s.k ? 1 : 0; mis.stepEnd = now + (s.k ? MZ.ZOOM_S : MZ.WIDE_S) / TIME_SCALE;
+        if (mis.si % mis.plan.length === 0) { mis.plan = zonePlan(m._mavicAorPoly, [mis.lat, mis.lng]); mis.si = 0; }
+      }
+      // what is in the picture
+      const drone = [mis.lat, mis.lng], sh = camShape(drone, mis.aim, mis.zi);
+      mzLayers(mis); mis.fp.setLatLngs(sh.pts); mis.ray.setLatLngs([drone, mis.aim]);
+      const col = mis.zi ? '#ffca28' : '#26c6da'; if (mis.fp.options.color !== col) { mis.fp.setStyle({ color: col }); mis.ray.setStyle({ color: col }); }
+      for (const e of allMarkers) {
+        if (e._side === m._side || e._removed || !inShape(markerPos(e), mis.aim, drone, sh)) continue;
+        if (Math.random() < camSpot(m, e, sh, mis.zi) * gdt) {
+          const was = (e._spottedUntil ?? 0) > now; e._spottedUntil = Math.max(e._spottedUntil ?? 0, now + 6000);
+          if (!was) { mis.seen++; if (m._conds?.alertArt && m._side === userSide) { const ep = markerPos(e), er = mavicFixErr(m), a = Math.random() * 6.283; m._pendingArtAlert = er ? llAdd(ep, Math.cos(a) * er, Math.sin(a) * er) : ep; } }
+        }
+      }
+      // battery: home while it still can — unless told to stay on, then it lands short
+      const needHome = mavicFlightBattCost(segMeters(drone, home)) + MAVIC_BATT_SAFETY;
+      tip(`${mis.manual ? 'Camera (you)' : 'Scanning'} · ${MZ.ZOOMS[mis.zi].n} · ${Math.round(m._mavicBattery)}% · ${mis.seen} found`);
+      if (!mis.keep && !mis.warned && m._mavicBattery <= needHome + 5) { mis.warned = true; if (m._side === userSide) showToast('Mavic battery nearing the return level — it will head home unless you keep it on station', '#ffa726', 7000); if (activePanel === m) renderPanel(); }
+      if (!mis.keep && m._mavicBattery <= needHome) { mis.phase = 'z-home'; unitLog(m, `Battery at the return level — heading home (${mis.seen} found)`); }
+      if (mis.keep && m._mavicBattery <= MAVIC_BATT_SAFETY * .5 + mavicFlightBattCost(60)) {
+        // fly back as far as the battery allows, then land there
+        const reach = Math.max(0, (m._mavicBattery - 1.5) / MAVIC_BATT_PER_METER), dh = segMeters(drone, home);
+        const t = Math.min(1, reach / Math.max(1, dh)); mis.land = [drone[0] + (home[0] - drone[0]) * t, drone[1] + (home[1] - drone[1]) * t];
+        mis.phase = 'z-short'; unitLog(m, `Battery almost flat — landing ${fmtDist(segMeters(mis.land, home))} short of the team`);
+      }
+    } else if (mis.phase === 'z-home' || mis.phase === 'z-short') {
+      if (mis.fp) { map.removeLayer(mis.fp); map.removeLayer(mis.ray); mis.fp = mis.ray = null; }
+      const dst = mis.phase === 'z-home' ? home : mis.land;
+      mis.alt = Math.max(0, mis.alt - MZ.CLIMB * gdt);
+      tip(mis.phase === 'z-home' ? `Returning · ${Math.round(m._mavicBattery)}%` : 'Landing short — battery');
+      if (fly(dst, MAVIC_SPD)) {
+        mzClean(mis); m._mavicMission = null;
+        if (mis.phase === 'z-home') {
+          if (m._autoBatterySwap && (m._mavicBatts ?? 0) > 0) { m._mavicBatts--; m._mavicBattery = 100; }
+          m._mavicCooldownUntil = now + 5000 * techMul(m) / TIME_SCALE;
+          unitLog(m, `Mavic back — ${mis.seen} unit${mis.seen === 1 ? '' : 's'} found${m._autoBatterySwap ? ` · battery changed (${m._mavicBatts ?? 0} spare)` : ''}`);
+          if (m._continuousRecon && m._mavicAorPoly?.length) setTimeout(() => { if (!m._mavicMission && allMarkers.includes(m)) zoneStart(m); }, 8000 * techMul(m) / TIME_SCALE);
+        } else {
+          m._mavicDown = { lat: dst[0], lng: dst[1] }; m._mavicSet = false;
+          m._mavicDownMk = L.marker(dst, { icon: mavicDroneIcon(), interactive: false, zIndexOffset: 250, opacity: .75 }).addTo(map).bindTooltip('Mavic down — fetch it', { permanent: true, className: 'fpv-eta-tip', direction: 'right', offset: [8, 0] });
+          if (m._side === userSide) showToast(`Mavic landed ${fmtDist(segMeters(dst, home))} away — send someone to fetch it`, '#ffa726', 7000);
+        }
+        if (activePanel === m) renderPanel();
+      }
+    }
+    mis.droneMarker.setLatLng([mis.lat, mis.lng]);
+  }
+}
+setInterval(mzTick, 100);
+// fetch a drone that landed short: a crewman walks out and back
+function mzFetch(m) {
+  const d = m._mavicDown; if (!d || PROG.get(m)?.has('fetch')) return;
+  const s = crewFor(m, ['mavic_tech', 'mavic_observer', 'mavic_pilot', 'rifleman']); if (!s) return;
+  const home = markerPos(m), far = segMeters(home, [d.lat, d.lng]), ms = far * 2 / WALK_V * 1000 / TIME_SCALE + 6000;
+  progStart(m, 'fetch', 'Walking out to the drone', ms);
+  walker(m, s, [home, [d.lat, d.lng]], WALK_V, () => {
+    if (m._mavicDownMk) try { map.removeLayer(m._mavicDownMk); } catch (e) {}
+    progSet(m, 'fetch', 'Bringing the drone back');
+    const w = walker(m, s, [[d.lat, d.lng], markerPos(m)], WALK_V * .95, () => { back(w); progEnd(m, 'fetch'); m._mavicDown = null; m._mavicDownMk = null;
+      if (m._autoBatterySwap && (m._mavicBatts ?? 0) > 0) { m._mavicBatts--; m._mavicBattery = 100; }
+      unitLog(m, 'The Mavic is back with the team'); if (activePanel === m) renderPanel(); }, '✈');
+  });
+}
+// the camera in the player's hands: mouse aims, wheel zooms (1× / 7× / 28×), WASD moves the drone; Esc or the button hands it back
+MZ.keys = new Set();
+function mzCam(m, on) {
+  const mis = m._mavicMission; if (mis?.type !== 'zone2' || mis.phase !== 'z-scan') return;
+  mis.manual = on; MZ.cam = on ? m : null;
+  if (on) { setStatus('Mavic camera: move the mouse to aim · wheel = zoom 1× / 7× / 28× · click to hold the aim · WASD = move the drone · Esc = back to auto recon'); map.scrollWheelZoom.disable(); }
+  else { setStatus(''); map.scrollWheelZoom.enable(); MZ.keys.clear(); mis.stepEnd = 0; mis.hold = false; }
+  if (activePanel === m) renderPanel();
+}
+map.getContainer().addEventListener('mousemove', e => { const m = MZ.cam, mis = m?._mavicMission; if (!mis?.manual || mis.hold) return; const ll = map.mouseEventToLatLng(e); mis.aim = [ll.lat, ll.lng]; });
+map.getContainer().addEventListener('click', e => { const mis = MZ.cam?._mavicMission; if (mis?.manual) { mis.hold = !mis.hold; e.stopPropagation(); } }, true);
+map.getContainer().addEventListener('wheel', e => { const mis = MZ.cam?._mavicMission; if (!mis?.manual) return; e.preventDefault(); e.stopPropagation(); mis.zi = Math.max(0, Math.min(2, mis.zi + (e.deltaY < 0 ? 1 : -1))); }, { capture: true, passive: false });
+addEventListener('keydown', e => { if (!MZ.cam) return; const k = e.key.toLowerCase(); if (k === 'escape') { mzCam(MZ.cam, false); e.stopPropagation(); return; } if ('wasd'.includes(k) && k.length === 1) { MZ.keys.add(k); e.stopPropagation(); } }, true);
+addEventListener('keyup', e => MZ.keys.delete(e.key.toLowerCase()), true);
+function mavicButtons(m) {
+  const mis = m._mavicMission; let x = '';
+  if (m._mavicDown) x += _pb(`Fetch the drone (${fmtDist(segMeters(markerPos(m), [m._mavicDown.lat, m._mavicDown.lng]))} away)`, '✈', 'tac', "_pa('mz-fetch')", PROG.get(m)?.has('fetch'));
+  if (mis?.type === 'zone2' && mis.phase === 'z-scan') {
+    x += mis.manual ? _pb('Back to the automatic recon cycle', '⟳', 'on', "_pa('mz-auto')") : _pb('Take the camera — aim, zoom, move the drone', '◎', 'tac', "_pa('mz-cam')");
+    if (!mis.keep) x += _pb('Keep it on station — it will land short and must be fetched', '🔋', mis.warned ? 'atk' : 'tac', "_pa('mz-keep')");
+    x += `<div class="pb-note">Camera ${MZ.ZOOMS[mis.zi].n} · battery ${Math.round(m._mavicBattery)}% · ${mis.seen} found${mis.keep ? ' · staying on station' : ''}</div>`;
+  }
+  x += `<div class="pb-note">Spare batteries ${m._mavicBatts ?? 0} · spare drones ${m._mavicSpares ?? 0}${m._mavicNoDrone ? ' · <b>no drone</b>' : ''}</div>`;
+  return x;
+}
+function mavicAction(m, a) {
+  if (a === 'mavic-fly-zone') { zoneStart(m); return true; }
+  if (a === 'mz-cam') { mzCam(m, true); return true; }
+  if (a === 'mz-auto') { mzCam(m, false); return true; }
+  if (a === 'mz-keep') { const mis = m._mavicMission; if (mis) { mis.keep = true; unitLog(m, 'Kept on station — will land short when the battery runs out'); renderPanel(); } return true; }
+  if (a === 'mz-fetch') { mzFetch(m); return true; }
+  if (a === 'abort-mavic' && m._mavicMission?.type === 'zone2') { const mis = m._mavicMission; if (MZ.cam === m) mzCam(m, false); mis.phase = 'z-home'; mis.keep = false; unitLog(m, 'Recon cancelled — coming home'); renderPanel(); return true; }
+  return false;
+}
+// a lost Mavic uses up a spare (or leaves the team without a drone until a supply run brings one)
+{ const iv = setInterval(() => { for (const m of allMarkers) if (m._role === 'mavic' && !m._detail) { m._mavicBatts ??= 6; m._mavicSpares ??= 1; } }, 2000); }
+window.mavicLost = (m, mis) => { if (MZ.cam === m) mzCam(m, false); mzClean(mis); if ((m._mavicSpares ?? 0) > 0) { m._mavicSpares--; m._mavicNoDrone = false; } else m._mavicNoDrone = true; m._mavicSet = false; if (activePanel === m) renderPanel(); };
+// no drone, or it is lying out in the field: nothing flies until that is sorted
+for (const fn of ['enterMavicScan', 'launchMavicPatrol', 'doReconScan']) {
+  const base = { enterMavicScan, launchMavicPatrol, doReconScan }[fn];
+  const w = function (m) { if (m?._mavicDown || m?._mavicNoDrone) { if (fn !== 'doReconScan') showToast(m._mavicDown ? 'The drone is still out where it landed — fetch it first' : 'No Mavic left — bring a spare with a supply run', '#ffa726'); return; } return base.apply(this, arguments); };
+  if (fn === 'enterMavicScan') enterMavicScan = w; else if (fn === 'launchMavicPatrol') launchMavicPatrol = w; else doReconScan = w;
+}
+
+// ═══ unarmoured vehicles for supply runs: a car (UAZ-469 / Mitsubishi Pajero) and a pickup (UAZ Pickup / Toyota
+// Hilux). No gun, thin sheet steel, quick on roads. They drive, take routes and manual driving like any vehicle. ═══
+const NV = {
+  car: { red: { name: 'UAZ-469', L: 4.03, W: 1.79, paint: '#4b5332', roof: '#3f4630', glass: '#2a3540', bed: false },
+         blue: { name: 'Mitsubishi Pajero', L: 4.3, W: 1.8, paint: '#4a4f45', roof: '#3a3f37', glass: '#25313b', bed: false } },
+  pickup: { red: { name: 'UAZ Pickup', L: 5.12, W: 1.98, paint: '#505a37', roof: '#454e30', glass: '#2a3540', bed: true },
+            blue: { name: 'Toyota Hilux', L: 5.33, W: 1.86, paint: '#8a7f63', roof: '#7a7058', glass: '#25313b', bed: true } },
+};
+const NVM = {};
+for (const role in NV) for (const side in NV[role]) {
+  const v = NV[role][side], hl = v.L / 2, hw = v.W / 2;
+  NVM[role + side] = { role, side, name: v.name, gun: 'unarmed', desc: 'Unarmoured — sheet steel', L: v.L, W: v.W, B: v.L + 1.6, hy: hl + .15, R: .3, paint: 'ru_green',
+    tracked: false, trackW: .21, gauge: v.W - .3, exhaust: [[hw * .55, hl - .05, 0, 1]],
+    geo: { rects: [[-hw, -hl, hw, hl]], body: [-hw + .15, hw - .15], piv: [0, .2], tur: [0, .2, .3, .3], barrel: [0, 0, 0, 0] },
+    zones: [[.3, { engine: 55, crew: 20, running: 25 }], [.6, { crew: 60, running: 20, engine: 20 }], [9, { crew: 25, running: 35, ammoRack: 40 }]] };
+}
+// top-down drawing of the body (front = up): body with shading, roof / canvas top, glass, wheels, lights; the pickup's bed
+function nvDraw(role, side, burnt) {
+  const v = NV[role][side], k = 26, W = (v.W + .3) * k, H = (v.L + .3) * k, c = document.createElement('canvas'); c.width = Math.ceil(W); c.height = Math.ceil(H);
+  const g = c.getContext('2d'); g.translate(W / 2, H / 2); g.scale(k, k);
+  const hl = v.L / 2, hw = v.W / 2, rr = (x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r); };
+  g.fillStyle = 'rgba(0,0,0,.35)'; rr(-hw + .05, -hl + .1, v.W, v.L, .35); g.fill();                          // shadow under it
+  g.fillStyle = '#1c1d1a'; for (const [x, y] of [[-hw - .02, -hl + .55], [hw - .2, -hl + .55], [-hw - .02, hl - 1.15], [hw - .2, hl - 1.15]]) { rr(x, y, .22, .62, .08); g.fill(); }
+  const gr = g.createLinearGradient(-hw, 0, hw, 0); gr.addColorStop(0, v.paint); gr.addColorStop(.5, shade(v.paint, 18)); gr.addColorStop(1, shade(v.paint, -22));
+  g.fillStyle = gr; rr(-hw, -hl, v.W, v.L, .3); g.fill(); g.strokeStyle = 'rgba(15,16,12,.8)'; g.lineWidth = .05; g.stroke();
+  g.fillStyle = shade(v.paint, -12); rr(-hw + .18, -hl + .12, v.W - .36, .95, .2); g.fill();                  // bonnet
+  g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = .03; g.beginPath(); g.moveTo(0, -hl + .15); g.lineTo(0, -hl + 1.05); g.stroke();
+  const cabEnd = v.bed ? -hl + 2.55 : hl - .25;
+  g.fillStyle = v.glass; rr(-hw + .2, -hl + 1.05, v.W - .4, .45, .1); g.fill();                              // windscreen
+  g.fillStyle = v.roof; rr(-hw + .14, -hl + 1.45, v.W - .28, cabEnd - (-hl + 1.45), .16); g.fill();          // roof / canvas top
+  if (role === 'car' && side === 'red') { g.strokeStyle = 'rgba(0,0,0,.2)'; g.lineWidth = .025; for (let y = -hl + 1.75; y < cabEnd; y += .32) { g.beginPath(); g.moveTo(-hw + .2, y); g.lineTo(hw - .2, y); g.stroke(); } }
+  g.fillStyle = 'rgba(255,255,255,.08)'; rr(-hw + .2, -hl + 1.5, (v.W - .4) * .45, cabEnd - (-hl + 1.55), .12); g.fill();
+  if (v.bed) {                                                                                                  // load bed with tailgate, ribs, a tarp-covered load
+    g.fillStyle = v.glass; rr(-hw + .25, cabEnd - .05, v.W - .5, .14, .04); g.fill();
+    g.fillStyle = shade(v.paint, -35); rr(-hw + .12, cabEnd + .2, v.W - .24, hl - cabEnd - .3, .06); g.fill();
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = .03; for (let y = cabEnd + .45; y < hl - .2; y += .3) { g.beginPath(); g.moveTo(-hw + .2, y); g.lineTo(hw - .2, y); g.stroke(); }
+    g.fillStyle = '#5c5a3f'; rr(-hw + .3, cabEnd + .4, v.W - .6, (hl - cabEnd) * .55, .1); g.fill();
+    g.strokeStyle = 'rgba(20,18,12,.6)'; g.lineWidth = .035; g.stroke();
+  } else if (side === 'red') { g.fillStyle = '#1c1d1a'; g.beginPath(); g.arc(0, hl + .02, .32, 0, 7); g.fill(); }   // spare wheel on the back door
+  g.fillStyle = 'rgba(255,240,200,.85)'; for (const x of [-hw + .18, hw - .38]) { rr(x, -hl + .02, .2, .1, .03); g.fill(); }
+  g.fillStyle = 'rgba(200,40,30,.8)'; for (const x of [-hw + .15, hw - .3]) { rr(x, hl - .1, .15, .08, .02); g.fill(); }
+  g.fillStyle = '#1c1d1a'; for (const s2 of [-1, 1]) { rr(s2 * (hw + .02) - (s2 > 0 ? 0 : .14), -hl + 1.15, .14, .1, .03); g.fill(); }   // mirrors
+  if (burnt) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(20,16,12,.78)'; g.fillRect(-hw - 1, -hl - 1, v.W + 2, v.L + 2); g.fillStyle = 'rgba(120,60,30,.25)'; g.fillRect(-hw, -hl + v.L * .3, v.W, v.L * .4); }
+  return c.toDataURL();
+}
+function shade(hex, d) { const n = parseInt(hex.slice(1), 16), cl = x => Math.max(0, Math.min(255, x)); return `rgb(${cl((n >> 16) + d)},${cl(((n >> 8) & 255) + d)},${cl((n & 255) + d)})`; }
+const NVA = {}, NONE_PNG = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+{ const bm = GFX.model; GFX.model = (r, s) => NVM[r + (s === 'red' ? 'red' : 'blue')] ?? bm(r, s); }
+{ const ba = GFX.art; GFX.art = (r, s) => { if (!NV[r]) return ba(r, s); const key = r + s; if (NVA[key]) return NVA[key]; const M = NVM[key];
+    return NVA[key] = { M, hw: M.W + .3, hh: M.L + .3, hull: nvDraw(r, s), tur: NONE_PNG, cage: NONE_PNG, wHull: nvDraw(r, s, true), wTur: NONE_PNG }; }; }
+// every table that knows the vehicle types
+Object.assign(ROLES, { car: { label: 'Car', minKm: 1, maxKm: 3 }, pickup: { label: 'Pickup', minKm: 1, maxKm: 3 } });
+for (const r of ['car', 'pickup']) {
+  VEHICLE_ARMOR[r] = { sa: 0, fpv: 0, art: 0, gun: 'none', speed_kmh: r === 'car' ? 100 : 110, crew: 2, passengers: 3, desc: 'Unarmoured — sheet steel' };
+  VEHICLE_GUN[r] = { none: true, dmgPerShot: 0, baseHit: 0, armorPen: 0, mangalPenalty: 1, rangeM: 0, burstRounds: 0, ammoPerBurst: 0, vehDmg: 0, coaxDmg: 0, coaxHit: 0, vsInfMult: 0, label: 'unarmed', reloadMs: 0, splashHE: 0, splashAP: 0 };
+  VEH_PASSENGER_CAP[r] = 3; VEHICLE_CREW_ROLES[r] = ['driver', 'commander'];
+  MANGAL_STATS[r] = r === 'car' ? { hp: 3, deflect: .6, installSec: 60 } : { hp: 4, deflect: .65, installSec: 70 };   // improvised net / cage over the roof
+  VEH_ARMOR[r] = { hull: { front: { ke: 2, ce: 2 }, side: { ke: 1.5, ce: 1.5 }, rear: { ke: 1.5, ce: 1.5 }, top: { ke: 1, ce: 1 } }, turret: { front: { ke: 1, ce: 1 }, side: { ke: 1, ce: 1 }, rear: { ke: 1, ce: 1 }, top: { ke: 1, ce: 1 } } };
+  HIT_MAP[r] = { hull: { front: { engine: 55, crew: 25, running: 20 }, side: { crew: 45, running: 35, engine: 20 }, rear: { running: 40, crew: 30, ammoRack: 30 }, top: { crew: 55, engine: 30, running: 15 } },
+                 turret: { front: { crew: 60, engine: 40 }, side: { crew: 70, running: 30 }, rear: { crew: 60, running: 40 }, top: { crew: 80, engine: 20 } } };
+  HULL_ZONES[r] = NVM[r + 'red'].zones;
+  VEH_DYN[r] = r === 'car' ? { t: 1.8, kw: 75, eff: .75, aMax: 3.8, brake: 7, hard: 8.5, eng: .35, drv: 1.8, crr: { road: .015, field: .05, forest: .1, urban: .02, cleared: .065 } }
+                          : { t: 2.4, kw: 110, eff: .75, aMax: 3.6, brake: 7, hard: 8.5, eng: .35, drv: 1.8, crr: { road: .015, field: .05, forest: .1, urban: .02, cleared: .065 } };
+  SPEEDS[r] = { walk: r === 'car' ? [25, 10, 2.2, 9] : [27, 12, 2.5, 9] };
+  LAT_ACC[r] = r === 'car' ? 5.5 : 5; PIVOT[r] = 0; MIN_R[r] = r === 'car' ? 5.5 : 6.5; GEARS[r] = r === 'car' ? 4 : 5; PF_TURN[r] = .6;
+  _SHORT_NAME[r] = { red: NV[r].red.name, blue: NV[r].blue.name };
+}
+_GLYPH.car = '<svg viewBox="0 0 12 12"><path d="M2 8V6l1.4-2.6h5.2L10 6v2z" fill="none" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/><circle cx="3.6" cy="9" r="1.1" fill="#fff"/><circle cx="8.4" cy="9" r="1.1" fill="#fff"/></svg>';
+_GLYPH.pickup = '<svg viewBox="0 0 12 12"><path d="M1.5 8V6.2l1-2.2h3.6v2.2H10.5V8z" fill="none" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/><circle cx="3.4" cy="9" r="1.1" fill="#fff"/><circle cx="8.6" cy="9" r="1.1" fill="#fff"/></svg>';
+PORT.car = `<path d="M10 62l6-16 12-8h34l12 12 14 4v8z" fill="#d9dde2"/><path d="M30 41h14v10H24zM48 41h12l8 10H48z" fill="#8fa3b4"/><circle cx="28" cy="64" r="8" fill="#3b4148"/><circle cx="72" cy="64" r="8" fill="#3b4148"/>`;
+PORT.pickup = `<path d="M6 62V50l10-12h22v12h50v12z" fill="#d9dde2"/><path d="M20 41h16v9H14z" fill="#8fa3b4"/><path d="M40 50h46v6H40z" fill="#c4c9cf"/><circle cx="24" cy="64" r="8" fill="#3b4148"/><circle cx="74" cy="64" r="8" fill="#3b4148"/>`;
+ENGP.i4p = { cyl: 4, idle: 27, max: 150, knock: .1, whine: 0, tr: false };
+ENGP.i4d = { cyl: 4, idle: 25, max: 127, knock: .38, whine: 2800, tr: false };
+{ const base = engProfile; engProfile = m => m._role === 'car' ? 'i4p' : m._role === 'pickup' ? 'i4d' : base(m); }
+// unarmed: they never open fire
+{ const base = startFight; startFight = function (a, d) { if (VEHICLE_GUN[a?._role]?.none) return; return base.apply(this, arguments); }; }
+{ const base = executeHEFire; executeHEFire = function (a) { if (VEHICLE_GUN[a?._role]?.none) return; return base.apply(this, arguments); }; }
+{ const base = createMarker;
+  createMarker = function (pt, side, count, role) {
+    const m = base.apply(this, arguments);
+    if (NV[role]) { m._count = 2; m._soldiers = [{ id: 0, role: 'driver', alive: true, ammo: 6, kit: 'rifle' }, { id: 1, role: 'commander', alive: true, ammo: 6, kit: 'rifle' }];
+      m._ammo = 12; m._maxAmmo = 12; m._passengers = []; m._heading = 0; m._turretHdg = 0; m._ammoType = 'AP'; m._fireMode = 'single'; try { m.setIcon(soldierIcon(side, 2, role)); } catch (e) {} }
+    return m;
+  }; }
+
+// ═══ supply runs. A vehicle leaves from the side's rear supply point loaded with what the player picks, as much as fits
+// — by weight and by volume (crates are bulky). It is driven (routes or by hand) to the front, where the load is
+// unloaded into a dump on the ground or handed straight over to a unit next to it. Units fetch from a dump by hand:
+// a few men walk over, each carries ~25 kg back, and what they bring goes into use. The vehicle can then be sent home.
+// Loads (what is really carried): ammunition in sealed tins, grenade boxes, FPV drones with warheads, Mavic battery
+// packs and spare drones, antenna kits (mast, antenna, cable), mortar rounds, 122 mm and 125 mm rounds, 30 mm belts,
+// ration boxes and water. Capacities are the payload and load space left with the crew aboard. ═══
+const CARGO = {
+  rifle:   { n: 'Rifle / MG ammunition', u: 'tin, 1,080 rds', kg: 16, L: 14 },
+  gren:    { n: 'Hand grenades',         u: 'box of 20', kg: 13, L: 12 },
+  fpv:     { n: 'FPV drone + warhead',   u: 'each', kg: 2.8, L: 6 },
+  mavbat:  { n: 'Mavic batteries',       u: 'pack of 3', kg: 1.6, L: 2.5 },
+  mavic:   { n: 'Mavic drone (spare)',   u: 'case', kg: 1.5, L: 6 },
+  antenna: { n: 'Antenna kit',           u: 'mast, antenna, cable', kg: 14, L: 45 },
+  mortar:  { n: '82 mm mortar rounds',   u: 'box of 2', kg: 9, L: 12 },
+  shell:   { n: '122 mm shell + charge', u: 'each', kg: 33, L: 28 },
+  tankrd:  { n: '125 mm tank round',     u: 'projectile + charge', kg: 30, L: 30 },
+  ac30:    { n: '30 mm belt',            u: 'box of 50', kg: 45, L: 22 },
+  ration:  { n: 'Rations',               u: 'box of 12 meals', kg: 7, L: 18 },
+  water:   { n: 'Drinking water',        u: '6 × 1.5 L', kg: 9.5, L: 11 },
+};
+const CAP = { car: { kg: 400, L: 1000 }, pickup: { kg: 800, L: 1600 }, apc: { kg: 1100, L: 2400 }, tank: { kg: 120, L: 200 }, ifv: { red: { kg: 700, L: 1000 }, blue: { kg: 900, L: 1600 } } };
+const capOf = (role, side) => CAP[role]?.kg ? CAP[role] : CAP[role]?.[side] ?? { kg: 0, L: 0 };
+const loadOf = c => Object.entries(c ?? {}).reduce((t, [k, n]) => ({ kg: t.kg + CARGO[k].kg * n, L: t.L + CARGO[k].L * n }), { kg: 0, L: 0 });
+const cargoTxt = c => Object.entries(c ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${n} × ${CARGO[k].n}`).join(', ') || 'empty';
+// the side's rear supply point: its rearmost deployment point, else 1.5 km behind its own troops
+function supplyBase(side) {
+  const own = allMarkers.filter(u => u._side === side && !u._removed), foe = allMarkers.filter(u => u._side !== side && !u._removed);
+  const cen = a => a.length ? [a.reduce((t, u) => t + markerPos(u)[0], 0) / a.length, a.reduce((t, u) => t + markerPos(u)[1], 0) / a.length] : null;
+  const fc = cen(foe) ?? supplyDepotPos(side === 'blue' ? 'red' : 'blue'), dps = deploymentPoints.filter(d => d.side === side);
+  let p;
+  if (dps.length) { const ll = dps.map(d => d.marker.getLatLng()).map(l => [l.lat, l.lng]).sort((a, b) => segMeters(b, fc) - segMeters(a, fc)); p = ll[0]; }
+  else { const oc = cen(own) ?? supplyDepotPos(side), dep = supplyDepotPos(side), d = segMeters(oc, dep) || 1, t = Math.min(1, 1500 / d); p = [oc[0] + (dep[0] - oc[0]) * t, oc[1] + (dep[1] - oc[1]) * t]; }
+  for (let i = 0; i < 20 && !pointInBoundary(p[0], p[1]); i++) { const oc = cen(own); if (!oc) break; p = [(p[0] + oc[0]) / 2, (p[1] + oc[1]) / 2]; }
+  return vehSpawnSpot(p);
+}
+function dispatchSupply(side, role, cargo) {
+  const runs = allMarkers.filter(u => u._side === side && u._supplyRun && !u._removed);
+  if (runs.length >= 4) { showToast('Four supply vehicles are already out — send one home first', '#ffa726'); return null; }
+  const cap = capOf(role, side), ld = loadOf(cargo);
+  if (ld.kg > cap.kg || ld.L > cap.L) { showToast('That does not fit', '#ef5350'); return null; }
+  const at = supplyBase(side), m = createMarker(at, side, role === 'car' || role === 'pickup' ? 2 : 3, role);
+  m._supplyRun = true; m._cargo = { ...cargo }; m._home = at; m._passengers = [];
+  unitLog(m, `Supply run: ${cargoTxt(cargo)} (${Math.round(ld.kg)} kg)`);
+  fbSyncAnyUnit(m); saveState();
+  map.setView(at, Math.max(map.getZoom(), 16));
+  selClear(); selUnit(m); activePanel = m; renderPanel();
+  showToast(`${GFX.model(role, side)?.name ?? role} loaded at the rear supply point — give it a route (RMB) or drive it (E)`, '#69f0ae', 7000);
+  return m;
+}
+// what a unit can use, and how much (count of items) before it is full
+function needs(u) {
+  const al = aliveSoldiers(u), n = {};
+  const rds = al.reduce((t, s) => t + Math.max(0, (SOLDIER_ROLES[s.role]?.ammo ?? 6) - (s.ammo ?? 0)) * (s.kit === 'mg' ? 100 : 30), 0);
+  if (rds > 200 && (u._role === 'infantry' || CREW[u._role] || u._role === 'mortar')) n.rifle = Math.ceil(rds / 1080);
+  if (u._role === 'infantry') { const g = al.reduce((t, s) => t + Math.max(0, (s.kit === 'mg' || s.kit === 'rpg' ? 1 : 2) - (s.gren ?? 2)), 0); if (g) n.gren = Math.ceil(g / 20); }
+  if (u._role === 'fpv' && !u._detail) n.fpv = Math.max(0, 40 - (u._drones ?? 0));
+  if (CREW[u._role] && !u._detail && !(u._antKits > 0) && !u._antennaHeightM) n.antenna = 1;
+  if (u._role === 'mavic' && !u._detail) { n.mavbat = Math.max(0, Math.ceil((12 - (u._mavicBatts ?? 0)) / 3)); n.mavic = Math.max(0, 2 - (u._mavicSpares ?? 0) + (u._mavicNoDrone ? 1 : 0)); }
+  if (u._role === 'mortar') n.mortar = Math.max(0, Math.ceil((40 - (u._ammo ?? 0)) / 2));
+  if (u._role === 'artillery') n.shell = Math.max(0, 40 - (u._ammo ?? 0));
+  if (u._role === 'tank') n.tankrd = Math.max(0, 40 - (u._ammo ?? 0));
+  if (u._role === 'ifv' || u._role === 'apc') n.ac30 = Math.max(0, Math.ceil((500 - (u._ammo ?? 0)) / 50));
+  if (morOf(u) < 85 || (u._stamina ?? 1) < .9) { n.ration = 1; n.water = 1; }
+  for (const k in n) if (!(n[k] > 0)) delete n[k];
+  return n;
+}
+function useItems(u, k, cnt) {
+  if (!(cnt > 0)) return;
+  if (k === 'rifle') { let rds = cnt * 1080; for (const s of aliveSoldiers(u)) { const size = s.kit === 'mg' ? 100 : 30, cap = SOLDIER_ROLES[s.role]?.ammo ?? 6, add = Math.min(cap - (s.ammo ?? 0), rds / size); if (add > 0) { s.ammo = (s.ammo ?? 0) + add; rds -= add * size; } } if (u._soldiers?.length && u._role === 'infantry') u._ammo = aliveSoldiers(u).reduce((t, s) => t + s.ammo, 0); }
+  else if (k === 'gren') { let g = cnt * 20; for (const s of aliveSoldiers(u)) { const cap = s.kit === 'mg' || s.kit === 'rpg' ? 1 : 2, add = Math.min(cap - (s.gren ?? cap), g); if (add > 0) { s.gren = (s.gren ?? 0) + add; g -= add; } } }
+  else if (k === 'fpv') { u._drones = (u._drones ?? 0) + cnt; u._maxDrones = Math.max(u._maxDrones ?? 0, u._drones, 40); }
+  else if (k === 'antenna') u._antKits = (u._antKits ?? 0) + cnt;
+  else if (k === 'mavbat') { u._mavicBatts = (u._mavicBatts ?? 0) + cnt * 3; if (!u._mavicMission) u._mavicBattery = 100; }
+  else if (k === 'mavic') { if (u._mavicNoDrone) { u._mavicNoDrone = false; cnt--; } u._mavicSpares = (u._mavicSpares ?? 0) + cnt; }
+  else if (k === 'mortar') { u._ammo = (u._ammo ?? 0) + cnt * 2; u._maxAmmo = Math.max(u._maxAmmo ?? 0, u._ammo, 40); }
+  else if (k === 'shell' || k === 'tankrd') { u._ammo = (u._ammo ?? 0) + cnt; u._maxAmmo = Math.max(u._maxAmmo ?? 0, u._ammo, 40); }
+  else if (k === 'ac30') { u._ammo = Math.min(Math.max(u._maxAmmo ?? 500, 500), (u._ammo ?? 0) + cnt * 50); }
+  else if (k === 'ration' || k === 'water') { morAdd(u, 4 * cnt); u._stamina = 1; }
+  u._morAmmo = u._ammo;
+}
+// hand straight over from a vehicle to a unit beside it
+function handOver(v, u) {
+  const n = needs(u), give = {}; let kg = 0;
+  for (const k in n) { const c = Math.min(n[k], v._cargo?.[k] ?? 0); if (c > 0) { give[k] = c; kg += c * CARGO[k].kg; } }
+  if (!kg) { showToast(`${ROLES[u._role]?.label ?? 'That unit'} has no use for this load`, '#888'); return; }
+  const ms = Math.max(6000, kg * 90) / TIME_SCALE;
+  progStart(v, 'sup', `Handing over to ${ROLES[u._role]?.label ?? 'unit'}`, ms); progStart(u, 'sup', 'Taking supplies from the vehicle', ms);
+  setTimeout(() => { if (!allMarkers.includes(v) || !allMarkers.includes(u)) return; for (const k in give) { v._cargo[k] -= give[k]; useItems(u, k, give[k]); }
+    progEnd(v, 'sup'); progEnd(u, 'sup'); unitLog(u, `Resupplied: ${cargoTxt(give)}`); unitLog(v, `Handed over: ${cargoTxt(give)}`);
+    if (u._side === userSide) showToast(`${ROLES[u._role]?.label ?? 'Unit'} resupplied — ${cargoTxt(give)}`, '#69f0ae', 6000);
+    fbSyncAnyUnit(u); fbSyncAnyUnit(v); if (activePanel === v || activePanel === u) renderPanel(); }, ms);
+}
+// supply dumps on the ground
+const CACHE = new Map();
+const cacheIcon = (n, own) => L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="sup-cache${own ? '' : ' foe'}" title="Supply dump"><svg viewBox="0 0 28 22"><path d="M2 9l6-4 6 4-6 4z" fill="#8a7444"/><path d="M2 9v7l6 4v-7z" fill="#6b5a33"/><path d="M14 9v7l-6 4v-7z" fill="#7d6a3e"/><path d="M12 7l7-4 7 4-7 4z" fill="#97834f"/><path d="M12 7v8l7 4v-8z" fill="#6f5d35"/><path d="M26 7v8l-7 4v-8z" fill="#82703f"/></svg><b>${n}</b></div>` });
+function cacheApply(id, v) {
+  const old = CACHE.get(id); if (old?.mk) try { map.removeLayer(old.mk); } catch (e) {}
+  if (!v || !Object.values(v.items ?? {}).some(n => n > 0)) { CACHE.delete(id); return; }
+  const rec = { ...v, id }; CACHE.set(id, rec);
+  if (rec.side !== userSide && !_adminAuthed) return;
+  const n = Object.values(rec.items).reduce((t, x) => t + x, 0);
+  rec.mk = L.marker([rec.lat, rec.lng], { icon: cacheIcon(n, true), zIndexOffset: -200 }).addTo(map).bindTooltip(() => `<b>Supply dump</b><br>${cargoTxt(rec.items)}`, { direction: 'top', className: 'fpv-eta-tip' });
+}
+const cachePut = rec => { const { mk, ...r } = rec; kPut('cache', rec.id, r); cacheApply(rec.id, r); };
+function unload(v) {
+  const ld = loadOf(v._cargo); if (!ld.kg) return;
+  if (movingMarkers.has(v) || manualCtl?.unit === v) { showToast('Stop the vehicle first', '#ffa726'); return; }
+  const ms = Math.max(10000, ld.kg * 110) / TIME_SCALE;
+  progStart(v, 'sup', 'Unloading the supplies', ms);
+  setTimeout(() => { if (!allMarkers.includes(v)) return;
+    const p = llAdd(markerPos(v), 4, 5), id = 'c' + Math.random().toString(36).slice(2, 10);
+    cachePut({ id, side: v._side, lat: p[0], lng: p[1], items: { ...v._cargo } });
+    unitLog(v, `Unloaded: ${cargoTxt(v._cargo)}`); v._cargo = {}; progEnd(v, 'sup');
+    if (v._side === userSide) showToast('Supplies unloaded — units can fetch them from the dump', '#69f0ae');
+    fbSyncAnyUnit(v); if (activePanel === v) renderPanel(); }, ms);
+}
+// a few men walk to the dump, carry what the unit needs (~25 kg each) and walk back
+function fetchSupplies(u) {
+  const p = markerPos(u), n = needs(u);
+  const c = [...CACHE.values()].filter(c => c.side === u._side && Object.keys(n).some(k => c.items[k] > 0)).sort((a, b) => segMeters(p, [a.lat, a.lng]) - segMeters(p, [b.lat, b.lng]))[0];
+  if (!c) { showToast('No supply dump with anything this unit needs', '#888'); return; }
+  const d = segMeters(p, [c.lat, c.lng]); if (d > 2500) { showToast(`The nearest dump is ${fmtDist(d)} away — too far to carry`, '#ffa726'); return; }
+  const al = aliveSoldiers(u).filter(s => !s.away), porters = al.slice(Math.max(0, al.length - Math.max(1, Math.min(3, al.length - 1))));
+  if (!porters.length) return;
+  const ms = (d / WALK_V + d / (WALK_V * .8)) * 1000 / TIME_SCALE + 10000 / TIME_SCALE;
+  progStart(u, 'sup', `${porters.length} going to the supply dump`, ms);
+  let arrived = 0;
+  for (const s of porters) walker(u, s, [p, [c.lat, c.lng]], WALK_V, () => {
+    if (++arrived < porters.length) return;
+    // at the dump: take what is needed, up to what they can carry
+    const take = {}; let kg = porters.length * 25;
+    for (const k of Object.keys(n).sort((a, b) => CARGO[a].kg - CARGO[b].kg)) { const cnt = Math.min(n[k], c.items[k] ?? 0, Math.floor(kg / CARGO[k].kg)); if (cnt > 0) { take[k] = cnt; kg -= cnt * CARGO[k].kg; c.items[k] -= cnt; } }
+    if (!Object.keys(take).length) for (const k of Object.keys(n)) if (c.items[k] > 0) { take[k] = 1; c.items[k]--; break; }   // a heavy item: they carry one between them
+    cachePut(c); progSet(u, 'sup', 'Carrying supplies back');
+    let home = 0;
+    setTimeout(() => { for (const s2 of porters) { const w = walker(u, s2, [[c.lat, c.lng], markerPos(u)], WALK_V * .8, () => { back(w); if (++home < porters.length) return;
+      for (const k in take) useItems(u, k, take[k]); progEnd(u, 'sup'); unitLog(u, `Carried back: ${cargoTxt(take)}`);
+      if (u._side === userSide) showToast(`${ROLES[u._role]?.label ?? 'Unit'} carried back ${cargoTxt(take)}`, '#69f0ae', 6000);
+      fbSyncAnyUnit(u); if (activePanel === u) renderPanel(); }, '📦'); } }, 10000 / TIME_SCALE);
+  });
+}
+function sendHome(v) {
+  const home = v._home ?? supplyBase(v._side), R = findRoute(v, markerPos(v), home);
+  assignRoute(v, R ?? [markerPos(v), home]); v._goingHome = true; unitLog(v, 'Heading back to the supply point');
+}
+setInterval(() => {
+  for (const v of [...allMarkers]) if (v._goingHome && v._supplyRun && !movingMarkers.has(v) && segMeters(markerPos(v), v._home ?? markerPos(v)) < 40 && mine(v)) {
+    unitLog(v, 'Back at the supply point'); if (v._side === userSide) showToast(`${GFX.model(v._role, v._side)?.name ?? 'Supply vehicle'} back at the supply point`, '#69f0ae');
+    removeUnit(v); fbRemoveUnit(v); _fbKillUnit(v, 'disband');
+  }
+}, 2000);
+function supplyButtons(m, moving) {
+  if (m._side !== userSide && !_adminAuthed) return '';
+  let x = '';
+  if (VEHICLE_ARMOR[m._role] && m._cargo && loadOf(m._cargo).kg > 0) {
+    const ld = loadOf(m._cargo), cap = capOf(m._role, m._side), busy = PROG.get(m)?.has('sup');
+    x += `<div class="psec">Load</div><div class="pb-note">${cargoTxt(m._cargo)} · ${Math.round(ld.kg)}/${cap.kg} kg</div>`;
+    x += _pb('Unload here into a supply dump', '📦', 'tac', "_pa('sup-unload')", moving || busy);
+    const u = nearbyNeedy(m); if (u) x += _pb(`Hand over to the ${ROLES[u._role]?.label ?? 'unit'} alongside`, '📦', 'tac', "_pa('sup-give')", busy);
+  }
+  if (m._supplyRun) x += _pb('Send it back to the supply point', '⤺', 'tac', "_pa('sup-home')", PROG.get(m)?.has('sup'));
+  if (!VEHICLE_ARMOR[m._role] && Object.keys(needs(m)).length && [...CACHE.values()].some(c => c.side === m._side)) x += _pb('Fetch supplies from the nearest dump (on foot)', '📦', 'tac', "_pa('sup-fetch')", PROG.get(m)?.has('sup'));
+  return x;
+}
+const nearbyNeedy = v => allMarkers.filter(u => u !== v && u._side === v._side && !u._removed && segMeters(markerPos(u), markerPos(v)) < 40 && Object.keys(needs(u)).some(k => v._cargo?.[k] > 0)).sort((a, b) => segMeters(markerPos(a), markerPos(v)) - segMeters(markerPos(b), markerPos(v)))[0] ?? null;
+function supplyAction(m, a) {
+  if (a === 'sup-unload') { unload(m); return true; }
+  if (a === 'sup-give') { const u = nearbyNeedy(m); if (u) handOver(m, u); return true; }
+  if (a === 'sup-home') { sendHome(m); return true; }
+  if (a === 'sup-fetch') { fetchSupplies(m); return true; }
+  return false;
+}
+// the supply-run dialog (crate button on the tool rail)
+function openSupply() {
+  let p = document.getElementById('sup-panel'); if (p) p.remove();
+  if (!userSide) return;
+  p = document.createElement('div'); p.id = 'sup-panel'; p.className = 'show';
+  const side = userSide, S = { role: 'pickup', cargo: {} };
+  const veh = ['car', 'pickup', 'apc', 'ifv', 'tank'].map(r => { const c = capOf(r, side); return `<label class="sp-veh"><input type="radio" name="spv" value="${r}"${r === S.role ? ' checked' : ''}><b>${GFX.model(r, side)?.name ?? r}</b><small>${ROLES[r]?.label ?? r} · ${c.kg} kg · ${c.L.toLocaleString('en-US')} L</small></label>`; }).join('');
+  const rows = Object.entries(CARGO).map(([k, c]) => `<div class="sp-row" data-k="${k}"><span><b>${c.n}</b><small>${c.u} · ${c.kg} kg · ${c.L} L</small></span><button data-d="-1">−</button><input type="number" min="0" value="0"><button data-d="1">+</button></div>`).join('');
+  const out = allMarkers.filter(u => u._side === side && u._supplyRun && !u._removed);
+  p.innerHTML = `<div class="cf-head"><b>Supply run</b><button class="cf-x" title="Close">×</button></div><div class="cf-body">
+    <h4>Vehicle</h4><div class="sp-vehs">${veh}</div>
+    <h4>Load</h4><div class="sp-rows">${rows}</div>
+    <div class="sp-bars"><div class="sp-bar"><i id="sp-kg"></i><span id="sp-kgv"></span></div><div class="sp-bar"><i id="sp-l"></i><span id="sp-lv"></span></div></div>
+    <div class="sp-from">Leaves from the rear supply point (your rearmost deployment point, or 1.5 km behind your lines). Up to 4 vehicles out at a time.</div>
+    <div class="cf-foot"><button class="sp-go">Load and send</button></div>
+    ${out.length ? `<h4>Out now</h4>${out.map(u => `<div class="sp-out" data-uid="${u._uid}">${GFX.model(u._role, u._side)?.name ?? u._role} — ${cargoTxt(u._cargo)}</div>`).join('')}` : ''}</div>`;
+  document.body.appendChild(p);
+  const upd = () => {
+    const cap = capOf(S.role, side), ld = loadOf(S.cargo), over = ld.kg > cap.kg || ld.L > cap.L;
+    p.querySelector('#sp-kg').style.width = Math.min(100, ld.kg / cap.kg * 100) + '%'; p.querySelector('#sp-l').style.width = Math.min(100, ld.L / cap.L * 100) + '%';
+    p.querySelector('#sp-kg').classList.toggle('over', ld.kg > cap.kg); p.querySelector('#sp-l').classList.toggle('over', ld.L > cap.L);
+    p.querySelector('#sp-kgv').textContent = `Weight ${Math.round(ld.kg)} / ${cap.kg} kg`; p.querySelector('#sp-lv').textContent = `Volume ${Math.round(ld.L)} / ${cap.L} L`;
+    const go = p.querySelector('.sp-go'); go.disabled = over || !ld.kg; go.textContent = over ? 'Too much for this vehicle' : 'Load and send';
+  };
+  p.addEventListener('change', e => { if (e.target.name === 'spv') { S.role = e.target.value; upd(); } });
+  p.addEventListener('input', e => { const r = e.target.closest('.sp-row'); if (!r) return; S.cargo[r.dataset.k] = Math.max(0, Math.floor(+e.target.value || 0)); upd(); });
+  p.addEventListener('click', e => {
+    const b = e.target.closest('button[data-d]'); if (b) { const r = b.closest('.sp-row'), inp = r.querySelector('input'), v = Math.max(0, (+inp.value || 0) + (+b.dataset.d) * (e.shiftKey ? 10 : 1)); inp.value = v; S.cargo[r.dataset.k] = v; upd(); return; }
+    if (e.target.closest('.cf-x')) { p.remove(); return; }
+    const o = e.target.closest('.sp-out'); if (o) { const u = allMarkers.find(x => x._uid === o.dataset.uid); if (u) { map.setView(u.getLatLng(), Math.max(map.getZoom(), 16)); selClear(); selUnit(u); activePanel = u; renderPanel(); } return; }
+    if (e.target.closest('.sp-go')) { const c = {}; for (const k in S.cargo) if (S.cargo[k] > 0) c[k] = S.cargo[k]; if (dispatchSupply(side, S.role, c)) p.remove(); }
+  });
+  upd();
+}
+window.openSupply = openSupply;
+setTimeout(() => {
+  const tb = document.getElementById('toolbar'), cfg = document.getElementById('cfg-btn'); if (!tb) return;
+  const b = document.createElement('button'); b.className = 'tb-btn'; b.id = 'sup-btn'; b.dataset.tip = 'Supply run'; b.innerHTML = svg('crate');
+  b.onclick = e => { e.stopPropagation(); if (document.getElementById('sup-panel')) document.getElementById('sup-panel').remove(); else openSupply(); };
+  (cfg ?? document.getElementById('los-btn'))?.after(b);
+}, 120);
+// no "effective range": a round that reaches its target does its full damage however far it came
+for (const k in WEAPON_PEN) WEAPON_PEN[k].fall = 0;
+// the new things are kept with the unit across reloads
+{ const base = uxRecord; uxRecord = m => Object.assign(base(m), { ak: m._antKits ?? null, mbt: m._mavicBatts ?? null, msp: m._mavicSpares ?? null, mnd: m._mavicNoDrone ? 1 : 0,
+    crg: m._cargo && Object.keys(m._cargo).length ? m._cargo : null, sr: m._supplyRun ? 1 : 0, hm: m._home ?? null, pad: m._fpvPad ?? null, mdn: m._mavicDown ?? null, det: m._detail ? 1 : 0, dr2: m._drones ?? null }); }
+{ const base = uxApply; uxApply = function (m, x, own) { base.apply(this, arguments); if (!own) return;
+    if (x.ak != null) m._antKits = x.ak; if (x.mbt != null) m._mavicBatts = x.mbt; if (x.msp != null) m._mavicSpares = x.msp; if (x.mnd) m._mavicNoDrone = true;
+    if (x.crg) m._cargo = x.crg; if (x.sr) m._supplyRun = true; if (x.hm) m._home = x.hm; if (x.det) m._detail = true; if (x.dr2 != null) m._drones = x.dr2;
+    if (x.pad) { m._fpvPad = x.pad; m._fpvPadMk = L.marker([x.pad.lat, x.pad.lng], { interactive: false, zIndexOffset: 380, icon: padIcon() }).addTo(map); }
+    if (x.mdn) { m._mavicDown = x.mdn; m._mavicDownMk = L.marker([x.mdn.lat, x.mdn.lng], { icon: mavicDroneIcon(), interactive: false, opacity: .75 }).addTo(map).bindTooltip('Mavic down — fetch it', { permanent: true, className: 'fpv-eta-tip', direction: 'right', offset: [8, 0] }); } }; }
+// drone teams start with an antenna kit (and nothing set up)
+setInterval(() => { for (const m of allMarkers) if (CREW[m._role] && !m._detail && m._antKits == null) m._antKits = 1; }, 1500);
+// the unit card: the job bars and the antenna kits
+{ const base = unitCard;
+  unitCard = function (m) {
+    let h = base.apply(this, arguments);
+    const list = progOf(m);
+    if (list.length) h = h.replace('<div class="hu-bars">', '<div class="hu-bars">' + list.map(p => { const left = Math.max(0, p.t0 + p.ms - Date.now()); return bar(esc(p.label), 1 - left / p.ms, `<span class="hu-prog-v">${Math.ceil(left / 1000)} s</span>`, 'prog'); }).join(''));
+    if (CREW[m._role] && !m._detail && (m._side === userSide || _adminAuthed)) h = h.replace('<div class="hu-foot">', `<div class="hu-cn hu-kit">Antenna kits ${m._antKits ?? 0}${m._role === 'fpv' ? ` · drones ${m._drones ?? 0}${m._fpvPad ? ' · <b class="ok">one armed on the launch spot</b>' : ''}` : ''}${m._antennaHeightM ? ` · antenna up (${m._antennaHeightM} m)` : ''}</div><div class="hu-foot">`);
+    return h;
+  }; }
+GFX.sup = { dispatchSupply, needs, useItems, CACHE, CARGO, capOf, loadOf, supplyBase, unload, handOver, fetchSupplies, sendHome };
+GFX.ant = { ANT, antStart, antSite, antTakeDown, antApply };
+GFX.mz = { zoneStart, zonePlan, zoneBest, mzCam, mzFetch, camShape, MZ };
+GFX.fpvp = { fpvPrep, fpvCancel, fpvPadSpot };
 })();
 
 </script>
