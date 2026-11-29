@@ -1342,7 +1342,7 @@ const VEH_BOX_M = { tank: 10, ifv: 9.2, apc: 9.9 };   // metres covered by the 4
 // Builds the figures for one unit (shared by live markers and last-known-position ghosts)
 function _unitBody(side, count, role, mangalHp, ghost, kits) {
   if (VEHICLE_GUN[role]) return GFX.vehBody(role, side, mangalHp, ghost);
-  const crewRoles = { mortar: 3, artillery: 4, mavic: 3, fpv: 3 };
+  const crewRoles = { mortar: 4, artillery: 5, mavic: 4, fpv: 3 };
   let n = Math.max(1, Math.min(8, count || 1));
   if (crewRoles[role]) n = Math.max(1, Math.min(crewRoles[role], count || 1));
   let pos = _FORM[n].map(p => [...p]), eq = '';
@@ -7066,7 +7066,7 @@ function createMarker(pt, side, count, role = '') {
   const _baseSetIcon = m.setIcon;
   m.setIcon = function (icon) {
     if (this._role === 'infantry' && this._soldiers?.length) { const uk = _unitKits(this); icon = soldierIcon(this._side, Math.max(1, uk.length), this._role, this._mangalHp ?? null, uk); }
-    else if ((this._role === 'fpv' || this._role === 'mavic') && this._soldiers?.length && window.crewKits) { const ck = crewKits(this); icon = soldierIcon(this._side, Math.max(1, ck.length), this._role, null, ck); }
+    else if ((this._role === 'fpv' || this._role === 'mavic' || this._role === 'artillery' || this._role === 'mortar') && this._soldiers?.length && window.crewKits) { const ck = crewKits(this); icon = soldierIcon(this._side, Math.max(1, ck.length), this._role, null, ck); }
     _baseSetIcon.call(this, icon); _restoreUnitDom(this); return this;
   };
   m._side = side; m._count = count; m._role = role;
@@ -7663,7 +7663,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-29-LOG16';
+const VERSION = '2026-11-29-ARTY17';
   const GLOBAL_RESET_TS = 1795874315875; window.GLOBAL_RESET_TS_V = GLOBAL_RESET_TS; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -11000,6 +11000,7 @@ function _mcToast(msg, col = '#ffb74d') {
 // Can a ground unit step from → to? Returns {ok, mult, why}
 function _mcPassable(m, from, to) {
   if (!pointInBoundary(to[0], to[1])) return { ok: false, why: 'Edge of the area of operations' };
+  { const _b = window.vehBlocked?.(m, to, m._heading ?? 0); if (_b) return { ok: false, why: `Blocked by ${window.blkName?.(_b) ?? 'something'}` }; }
   const veh = !!VEHICLE_ARMOR[m._role];
   const ter = terrainAt(to);
   if (veh && ter === 'urban' && terrainAt(from) !== 'urban') return { ok: false, why: 'Buildings block the vehicle' };
@@ -13092,7 +13093,7 @@ GFX.tracks = TRK;
 function groundAt(p) { if (typeof _roadNear === 'function' && _roadNear(p, 6)) return 'road'; const t = terrainAt(p); return t === 'forest' && (window.woodsCleared?.(p) ?? 0) >= .5 ? 'cleared' : t; }
 
 // ═══ wrecks ═══
-const wrecks = [];
+const wrecks = []; GFX.wrecks = wrecks;
 function makeWreck(o) {
   if (o.u && wrecks.some(w => w.u === o.u)) return;                // one wreck per vehicle (also when it comes back from the world record)
   const A = GFX.art(o.role, o.side === 'red' ? 'red' : 'blue'), M = A.M, B = M.B, r = GFX.rngOf(((o.lat * 1e6) ^ (o.lng * 1e6)) | 0);
@@ -13386,6 +13387,29 @@ setInterval(tick, 200);
     color: #fff; white-space: nowrap; text-shadow: 0 0 2px #000, 0 0 3px #000, 0 1px 3px #000; pointer-events: none; }
   .gfx-icons .u-msel .u-tag, .gfx-icons .u-psel .u-tag { outline: 2px solid #00e676; outline-offset: 1px; }
   /* map symbols (units too small to see): silhouette, "Name (n)" above, morale + ammo bars on the left */
+  /* what an order does, over the order under the pointer */
+  #ord-pop { position: fixed; z-index: 9700; max-width: 280px; padding: 8px 10px 9px; border-radius: 9px; pointer-events: none; opacity: 0; transform: translateY(4px); transition: opacity .12s, transform .12s;
+    background: rgba(16,19,24,.96); border: 1px solid var(--ui-line2); box-shadow: 0 8px 24px rgba(0,0,0,.55); color: var(--ui-text, #e6e8eb); font: 500 11.5px/1.4 var(--ui-font); }
+  #ord-pop.show { opacity: 1; transform: none; }
+  #ord-pop b { display: block; font: 700 12px/1.3 var(--ui-font); color: #fff; margin-bottom: 3px; }
+  #ord-pop span { display: block; color: var(--ui-dim); }
+  #ord-pop kbd { display: inline-block; margin-top: 6px; font: 700 10px/1 var(--ui-font); padding: 3px 6px; border-radius: 4px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); }
+  #ord-pop i { display: block; margin-top: 4px; color: #ffb74d; font-style: normal; font-size: 10.5px; }
+  /* a drone's own card */
+  #drone-card { position: fixed; z-index: 9650; width: 236px; padding: 8px 10px 10px; border-radius: 10px; background: rgba(16,19,24,.95); border: 1px solid var(--ui-line2);
+    box-shadow: 0 10px 30px rgba(0,0,0,.55); color: var(--ui-text, #e6e8eb); font: 500 11.5px/1.35 var(--ui-font); }
+  #drone-card .dc-h { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  #drone-card .dc-h b { font: 700 11px/1.2 var(--ui-font); letter-spacing: .06em; text-transform: uppercase; color: var(--ui-acc, #e5b440); }
+  #drone-card .dc-h button { background: none; border: 0; color: var(--ui-dim); font-size: 17px; cursor: pointer; line-height: 1; }
+  #drone-card .dc-r { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+  #drone-card .dc-r span { color: var(--ui-dim); } #drone-card .dc-r em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+  #drone-card .dc-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.08); margin: 1px 0 4px; overflow: hidden; }
+  #drone-card .dc-bar i { display: block; height: 100%; border-radius: 2px; }
+  /* rounds per fire mission, on the gun's card */
+  .art-n { display: flex; align-items: center; gap: 5px; margin: 2px 0 7px; font: 600 11px/1 var(--ui-font); color: var(--ui-dim); }
+  .art-n button { width: 22px; height: 22px; border-radius: 6px; border: 1px solid var(--ui-line2); background: rgba(255,255,255,.06); color: #fff; cursor: pointer; font: 700 13px/1 var(--ui-font); }
+  .art-n input { width: 48px; height: 22px; box-sizing: border-box; text-align: center; border-radius: 6px; border: 1px solid var(--ui-line2); background: rgba(0,0,0,.3); color: #fff; font: 700 12px/1 var(--ui-font); }
+  .sp-note { min-height: 14px; margin-top: 4px; font-size: 11px; color: #ffb74d; }
   /* a timed job: a bar under the unit with what is being done and the seconds left */
   .u-prog { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); width: max-content; min-width: 96px; max-width: 220px; height: 15px; border-radius: 4px; overflow: hidden; pointer-events: none; z-index: 4;
     background: rgba(14,17,21,.82); box-shadow: 0 0 0 1px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.45); }
@@ -13981,6 +14005,9 @@ function losDraw() {
     const c = map.latLngToContainerPoint(v.p), k = 256 * 2 ** z / (40075016.686 * Math.cos(v.p.lat * D2R)), st = k * v.R * S < 120 ? 4 : 2;   // small on screen: fewer corners
     for (let i = 0; i < v.pts.length; i += st) { const x = c.x + pad + v.pts[i] * k, y = c.y + pad - v.pts[i + 1] * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }
     g.closePath();
+  }
+  for (const P of (window.LOS_EXTRA ?? [])) {                      // what a drone's camera is looking at
+    P.forEach((q, i) => { const c = map.latLngToContainerPoint(q); i ? g.lineTo(c.x + pad, c.y + pad) : g.moveTo(c.x + pad, c.y + pad); }); g.closePath();
   }
   g.fill('nonzero');
   g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff6da'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
@@ -15019,6 +15046,8 @@ function driveVehicle(m, st, dt, now) {
   if (step > 0) {
     let q = vehStep(m, h, step);
     if (!drivePassable(m, p, q)) { q = pointAhead(R, st.seg, p, step); h = bearingDeg(p, q); }
+    const _blk = window.vehBlocked?.(m, q, h);                      // another vehicle, a wreck or men in the way
+    if (_blk) { const _alt = window.vehAvoid?.(m, p, h, step); if (_alt) { q = _alt.q; h = _alt.h; } else { q = p; st.v = 0; if (!window.vehDetour?.(m, st, _blk) && !(st._blkT > now)) { st._blkT = now + 5000; unitLog(m, `Waiting — ${window.blkName?.(_blk) ?? 'something'} in the way`); } } }
     m.setLatLng(q);
   }
   m._heading = h;
@@ -15041,7 +15070,7 @@ function coastVehicle(m, c, dt) {
   if (nv <= .02) { COAST.delete(m); fbSyncUnit(m); saveState(); return; }
   c.v = sg * nv;
   const p = markerPos(m), q = vehStep(m, m._heading ?? 0, c.v * dt);
-  if (!drivePassable(m, p, q)) { COAST.delete(m); fbSyncUnit(m); return; }
+  if (!drivePassable(m, p, q) || window.vehBlocked?.(m, q, m._heading ?? 0)) { COAST.delete(m); fbSyncUnit(m); return; }
   m.setLatLng(q);
 }
 let lastDrive = performance.now();
@@ -17008,7 +17037,7 @@ function mzTick() {
     mis.droneMarker.setLatLng([mis.lat, mis.lng]);
   }
 }
-setInterval(mzTick, 100);
+setInterval(() => mzTick(), 100);
 // fetch a drone that landed short: a crewman walks out and back
 function mzFetch(m) {
   const d = m._mavicDown; if (!d || PROG.get(m)?.has('fetch')) return;
@@ -17391,6 +17420,592 @@ GFX.sup = { dispatchSupply, needs, useItems, CACHE, CARGO, capOf, loadOf, supply
 GFX.ant = { ANT, antStart, antSite, antTakeDown, antApply };
 GFX.mz = { zoneStart, zonePlan, zoneBest, mzCam, mzFetch, camShape, MZ };
 GFX.fpvp = { fpvPrep, fpvCancel, fpvPadSpot };
+
+// ═══ drone stocks: a Mavic team has its drone and two spares; an FPV team starts with 30 drones ═══
+{ const base = createMarker;
+  createMarker = function (pt, side, count, role) {
+    const m = base.apply(this, arguments);
+    if (role === 'fpv') { m._drones = 30; m._maxDrones = 40; }
+    if (role === 'mavic') m._mavicSpares = 2;
+    if (role === 'artillery') { m._ammo = 50 + Math.floor(Math.random() * 31); m._maxAmmo = 80; }
+    if (role === 'mortar') { m._ammo = 40 + Math.floor(Math.random() * 21); m._maxAmmo = 60; }
+    m._stock16 = true;
+    return m;
+  }; }
+// units already in the game get the same stocks once (by their own player)
+setInterval(() => { for (const m of allMarkers) {
+  if (m._stock16 || m._detail || !mine(m) || m._removed) continue;
+  m._stock16 = true;
+  if (m._role === 'fpv') { m._drones = Math.max(m._drones ?? 0, 30); m._maxDrones = Math.max(m._maxDrones ?? 0, 40); }
+  if (m._role === 'mavic') m._mavicSpares = Math.max(m._mavicSpares ?? 0, 2);
+  if (m._role === 'artillery') { m._ammo = Math.max(m._ammo ?? 0, 50 + Math.floor(Math.random() * 31)); m._maxAmmo = Math.max(m._maxAmmo ?? 0, 80); }
+  if (m._role === 'mortar') { m._ammo = Math.max(m._ammo ?? 0, 40 + Math.floor(Math.random() * 21)); m._maxAmmo = Math.max(m._maxAmmo ?? 0, 60); }
+} }, 2500);
+
+// ═══ Mavic: one launch per click (a double click used to send two drones, the first one left hanging) ═══
+{ const base = zoneStart; zoneStart = function (m) { if (m?._mavicMission || m?._mavicPre) return; return base.apply(this, arguments); }; }
+{ const base = launchMavicScan; launchMavicScan = function (unit) { if (unit?._mavicMission) return; return base.apply(this, arguments); }; }
+
+// ═══ the Mavic's camera is drawn as a vision field, like any unit's (the lighter wash on the map): it slides across
+// the ground as the camera turns, narrows as it zooms in and widens as it zooms out, never jumping ═══
+window.LOS_EXTRA = [];
+function camFov(zf) { return zf <= 1 ? 70 * Math.pow(12 / 70, zf) : 12 * Math.pow(3 / 12, zf - 1); }
+function camShapeF(drone, aim, fov) {
+  const d = Math.max(1, segMeters(drone, aim)), slant = Math.hypot(d, MZ.ALT), hw = slant * Math.tan(fov / 2 * D2R);
+  const elev = Math.atan2(MZ.ALT, d), along = hw / Math.max(.25, Math.sin(elev)), br = bearingDeg(drone, aim) * D2R, pts = [];
+  for (let i = 0; i < 32; i++) { const a = i / 32 * 6.283, u = Math.cos(a) * along, v = Math.sin(a) * hw; pts.push(llAdd(aim, u * Math.cos(br) - v * Math.sin(br), u * Math.sin(br) + v * Math.cos(br))); }
+  return { pts, hw, along, slant };
+}
+// the camera's motion: it turns toward where it should look at a limited rate (slower when zoomed in), the zoom eases
+// in and out, and there is a little hand-held drift
+function camMove(mis, gdt) {
+  if (!mis.cam) mis.cam = [...(mis.aim ?? [mis.lat, mis.lng])];
+  if (mis.zf == null) mis.zf = 0;
+  const tgt = mis.aim ?? mis.cam, d = segMeters(mis.cam, tgt), vmax = 70 / (1 + 1.6 * mis.zf);
+  const step = Math.min(d, Math.max(d * Math.min(1, 1.6 * gdt), Math.min(d, 4 * gdt)), vmax * gdt);
+  if (d > .01) { mis.cam[0] += (tgt[0] - mis.cam[0]) * step / d; mis.cam[1] += (tgt[1] - mis.cam[1]) * step / d; }
+  const zt = mis.zt ?? mis.zi ?? 0; mis.zf += (zt - mis.zf) * Math.min(1, .85 * gdt);
+  mis.t = (mis.t ?? 0) + gdt;
+  const fov = camFov(mis.zf), drift = Math.max(.5, segMeters([mis.lat, mis.lng], mis.cam) * Math.tan(fov / 2 * D2R) * .05);
+  mis.view = llAdd(mis.cam, Math.sin(mis.t * .7) * drift, Math.cos(mis.t * .53) * drift);
+  return { fov, settled: d < 6 && Math.abs(zt - mis.zf) < .12 };
+}
+// the camera state machine replaces the old one (same programme, organic motion; detection on what is really in view)
+mzTick = function () {
+  const now = Date.now(), dt = .1, gdt = dt * TIME_SCALE, extra = [];
+  for (const m of allMarkers) {
+    const mis = m._mavicMission; if (m._role !== 'mavic' || mis?.type !== 'zone2') continue;
+    if (m._removed) { mzClean(mis); continue; }
+    if (!mis.phase.startsWith('z-')) continue;
+    const here = [mis.lat, mis.lng], home = [mis.homeLat, mis.homeLng];
+    const fly = (dst, v) => { const d = segMeters(here, dst), st = v * gdt; m._mavicBattery = Math.max(0, m._mavicBattery - mavicFlightBattCost(Math.min(d, st)));
+      if (d <= st) { mis.lat = dst[0]; mis.lng = dst[1]; return true; } mis.lat += (dst[0] - mis.lat) * st / d; mis.lng += (dst[1] - mis.lng) * st / d; return false; };
+    const tip = t => { if (mis.droneMarker.getTooltip()?.getContent() !== t) mis.droneMarker.setTooltipContent(t); };
+    if (mis.phase === 'z-out') {                                   // climbing on the way out: it is up there when it arrives
+      mis.alt = Math.min(MZ.ALT, mis.alt + MZ.CLIMB * gdt); m._mavicBattery = Math.max(0, m._mavicBattery - MAVIC_HOVER_BATT_PER_SEC * gdt * .3);
+      if (fly([mis.dstLat, mis.dstLng], MAVIC_SPD)) mis.phase = mis.alt >= MZ.ALT ? 'z-scan' : 'z-climb';
+      tip(`To the zone · ${fmtDist(segMeters([mis.lat, mis.lng], [mis.dstLat, mis.dstLng]))} · ${Math.round(mis.alt)} m`);
+      if (mis.phase === 'z-scan') { unitLog(m, `On station at ${MZ.ALT} m — scanning the zone`); if (activePanel === m) renderPanel(); }
+    } else if (mis.phase === 'z-climb') {
+      mis.alt = Math.min(MZ.ALT, mis.alt + MZ.CLIMB * gdt); m._mavicBattery = Math.max(0, m._mavicBattery - MAVIC_HOVER_BATT_PER_SEC * gdt * 1.3);
+      tip(`Climbing ${Math.round(mis.alt)}/${MZ.ALT} m`);
+      if (mis.alt >= MZ.ALT) { mis.phase = 'z-scan'; mis.stepEnd = 0; unitLog(m, `On station at ${MZ.ALT} m — scanning the zone`); if (activePanel === m) renderPanel(); }
+    } else if (mis.phase === 'z-scan') {
+      m._mavicBattery = Math.max(0, m._mavicBattery - MAVIC_HOVER_BATT_PER_SEC * gdt);
+      const gun = mis.adjust ? allMarkers.find(u => u._uid === mis.adjust && !u._removed) : null;
+      if (mis.adjust && !gun) mis.adjust = null;
+      if (gun) { mis.aim = [gun._artS.lat, gun._artS.lng]; mis.zt = 1.35; }   // watching the fall of shot
+      else if (mis.manual) { mis.zt = mis.zi; const k = MZ.keys; if (k?.size) { const ix = (k.has('d') ? 1 : 0) - (k.has('a') ? 1 : 0), iy = (k.has('w') ? 1 : 0) - (k.has('s') ? 1 : 0); if (ix || iy) { const q = llAdd([mis.lat, mis.lng], iy * 10 * gdt, ix * 10 * gdt); m._mavicBattery -= mavicFlightBattCost(10 * gdt); mis.lat = q[0]; mis.lng = q[1]; } } }
+      else {
+        if (!mis.plan.length) mis.plan = zonePlan(m._mavicAorPoly, [mis.lat, mis.lng]);
+        if (mis.stepEnd && now >= mis.stepEnd) { mis.stepEnd = 0; mis.si++; }
+        const s = mis.plan[mis.si % mis.plan.length];
+        if (mis.si >= mis.plan.length) { mis.plan = zonePlan(m._mavicAorPoly, [mis.lat, mis.lng]); mis.si = 0; }
+        mis.aim = s.p; mis.zt = s.k ? 1 : 0; mis.zi = s.k ? 1 : 0;
+      }
+      const drone = [mis.lat, mis.lng], cm = camMove(mis, gdt), sh = camShapeF(drone, mis.view, cm.fov);
+      if (!mis.manual && !gun && cm.settled && !mis.stepEnd) mis.stepEnd = now + (mis.zt ? MZ.ZOOM_S : MZ.WIDE_S) / TIME_SCALE;   // dwell once the camera is there
+      mis.zi = Math.round(mis.zf); mis.fov = cm.fov;
+      if (m._side === userSide || _adminAuthed) extra.push(sh.pts);
+      for (const e of allMarkers) {
+        if (e._side === m._side || e._removed || !inShape(markerPos(e), mis.view, drone, sh)) continue;
+        if (Math.random() < camSpot(m, e, sh, Math.min(1, mis.zf)) * gdt) {
+          const was = (e._spottedUntil ?? 0) > now; e._spottedUntil = Math.max(e._spottedUntil ?? 0, now + 6000);
+          if (!was) { mis.seen++; if (m._conds?.alertArt && m._side === userSide) { const ep = markerPos(e), er = mavicFixErr(m), a = Math.random() * 6.283; m._pendingArtAlert = er ? llAdd(ep, Math.cos(a) * er, Math.sin(a) * er) : ep; } }
+        }
+      }
+      const needHome = mavicFlightBattCost(segMeters(drone, home)) + MAVIC_BATT_SAFETY;
+      mis.needHome = needHome;
+      tip(`${gun ? 'Adjusting fire' : mis.manual ? 'Camera (you)' : 'Scanning'} · ${cm.fov >= 20 ? '1×' : cm.fov >= 6 ? '7×' : '28×'} · ${Math.round(m._mavicBattery)}% · ${mis.seen} found`);
+      if (!mis.keep && !mis.warned && m._mavicBattery <= needHome + 5) { mis.warned = true; if (m._side === userSide) showToast('Mavic battery nearing the return level — it will head home unless you keep it on station', '#ffa726', 7000); if (activePanel === m) renderPanel(); }
+      if (!mis.keep && m._mavicBattery <= needHome) { mis.phase = 'z-home'; unitLog(m, `Battery at the return level — heading home (${mis.seen} found)`); if (MZ.cam === m) mzCam(m, false); }
+      if (mis.keep && m._mavicBattery <= MAVIC_BATT_SAFETY * .5 + mavicFlightBattCost(60)) {
+        const reach = Math.max(0, (m._mavicBattery - 1.5) / MAVIC_BATT_PER_METER), dh = segMeters(drone, home), t = Math.min(1, reach / Math.max(1, dh));
+        mis.land = [drone[0] + (home[0] - drone[0]) * t, drone[1] + (home[1] - drone[1]) * t];
+        mis.phase = 'z-short'; unitLog(m, `Battery almost flat — landing ${fmtDist(segMeters(mis.land, home))} short of the team`); if (MZ.cam === m) mzCam(m, false);
+      }
+    } else if (mis.phase === 'z-home' || mis.phase === 'z-short') {
+      const dst = mis.phase === 'z-home' ? home : mis.land;
+      mis.alt = Math.max(0, mis.alt - MZ.CLIMB * gdt);
+      tip(mis.phase === 'z-home' ? `Returning · ${Math.round(m._mavicBattery)}%` : 'Landing short — battery');
+      if (fly(dst, MAVIC_SPD)) {
+        mzClean(mis); m._mavicMission = null;
+        if (mis.phase === 'z-home') {
+          if (m._autoBatterySwap && (m._mavicBatts ?? 0) > 0) { m._mavicBatts--; m._mavicBattery = 100; }
+          m._mavicCooldownUntil = now + 5000 * techMul(m) / TIME_SCALE;
+          unitLog(m, `Mavic back — ${mis.seen} unit${mis.seen === 1 ? '' : 's'} found${m._autoBatterySwap ? ` · battery changed (${m._mavicBatts ?? 0} spare)` : ''}`);
+          if (m._continuousRecon && m._mavicAorPoly?.length) setTimeout(() => { if (!m._mavicMission && allMarkers.includes(m)) zoneStart(m); }, 8000 * techMul(m) / TIME_SCALE);
+        } else {
+          m._mavicDown = { lat: dst[0], lng: dst[1] }; m._mavicSet = false;
+          m._mavicDownMk = L.marker(dst, { icon: mavicDroneIcon(), interactive: false, zIndexOffset: 250, opacity: .75 }).addTo(map).bindTooltip('Mavic down — fetch it', { permanent: true, className: 'fpv-eta-tip', direction: 'right', offset: [8, 0] });
+          if (m._side === userSide) showToast(`Mavic landed ${fmtDist(segMeters(dst, home))} away — send someone to fetch it`, '#ffa726', 7000);
+        }
+        if (activePanel === m) renderPanel();
+      }
+    }
+    mis.droneMarker?.setLatLng([mis.lat, mis.lng]);
+  }
+  const key = extra.length + ':' + extra.map(p => p[0][0].toFixed(6) + p[8][1].toFixed(6)).join('|');
+  window.LOS_EXTRA = extra;
+  if (key !== mzTick._k) { mzTick._k = key; LOS.dirty = true; }
+};
+// (the old footprint outline and sight line are gone)
+mzLayers = () => {};
+
+// ═══ click a drone in the air to see how it is doing ═══
+const DCARD = { el: null, mk: null, get: null, iv: 0 };
+function droneCard(mk, title, get) {
+  closeDroneCard();
+  const el = document.createElement('div'); el.id = 'drone-card'; document.body.appendChild(el);
+  Object.assign(DCARD, { el, mk, get });
+  const draw = () => {
+    if (!DCARD.el || !mk._map) { closeDroneCard(); return; }
+    const rows = get(); if (!rows) { closeDroneCard(); return; }
+    el.innerHTML = `<div class="dc-h"><b>${title}</b><button title="Close">×</button></div>${rows.map(r => r.bar != null
+      ? `<div class="dc-r"><span>${r.k}</span><em>${r.v}</em></div><div class="dc-bar"><i style="width:${Math.max(0, Math.min(100, r.bar))}%;background:${r.col ?? '#5fc277'}"></i></div>`
+      : `<div class="dc-r"><span>${r.k}</span><em>${r.v}</em></div>`).join('')}`;
+    el.querySelector('button').onclick = closeDroneCard;
+    const p = map.latLngToContainerPoint(mk.getLatLng()), r = map.getContainer().getBoundingClientRect();
+    el.style.left = Math.min(innerWidth - 250, Math.max(8, r.left + p.x + 18)) + 'px'; el.style.top = Math.min(innerHeight - el.offsetHeight - 8, Math.max(8, r.top + p.y - 30)) + 'px';
+  };
+  draw(); DCARD.iv = setInterval(draw, 400);
+}
+function closeDroneCard() { clearInterval(DCARD.iv); DCARD.el?.remove(); DCARD.el = null; DCARD.mk = null; }
+const mmss = s => !isFinite(s) ? '—' : s >= 3600 ? '>1 h' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function mavicRows(m) {
+  const mis = m._mavicMission; if (!mis) return null;
+  const here = [mis.lat, mis.lng], home = [mis.homeLat ?? markerPos(m)[0], mis.homeLng ?? markerPos(m)[1]];
+  const need = mis.needHome ?? (mavicFlightBattCost(segMeters(here, home)) + MAVIC_BATT_SAFETY);
+  const left = (m._mavicBattery - need) / MAVIC_HOVER_BATT_PER_SEC / TIME_SCALE, b = m._mavicBattery;
+  const phase = { 'z-out': 'Flying out (climbing)', 'z-climb': 'Climbing', 'z-scan': mis.adjust ? 'Adjusting artillery fire' : mis.manual ? 'Camera under your control' : 'Scanning the zone', 'z-home': 'Returning home', 'z-short': 'Landing short',
+    outbound: 'Flying out', scanning: 'Scanning', returning: 'Returning home' }[mis.phase] ?? mis.phase;
+  return [{ k: 'Task', v: phase }, { k: 'Battery', v: `${Math.round(b)}%`, bar: b, col: b > 40 ? '#5fc277' : b > 20 ? '#e2c044' : '#ef5a50' },
+    { k: 'Time before it must turn back', v: mis.keep ? 'staying on — lands short' : mmss(left) }, { k: 'Altitude', v: `${Math.round(mis.alt ?? 200)} m` },
+    { k: 'From the team', v: fmtDist(segMeters(here, home)) }, { k: 'Camera', v: mis.fov ? `${mis.fov >= 20 ? 'wide 1×' : mis.fov >= 6 ? 'zoom 7×' : 'zoom 28×'} (${mis.fov.toFixed(0)}° view)` : '—' },
+    { k: 'Found this flight', v: String(mis.seen ?? 0) }, { k: 'Spare batteries / drones', v: `${m._mavicBatts ?? 0} / ${m._mavicSpares ?? 0}` },
+    { k: 'Flown by', v: SOLDIER_ROLES[crewInfo(m).flyer]?.label ?? '—' }];
+}
+function fpvRows(d) {
+  if (!flyingFPVs.includes(d)) return null;
+  const el = (Date.now() - d.t0) / 1000 * TIME_SCALE, batt = Math.max(0, 100 - el * .3), toGo = segMeters([d.lat, d.lng], [d.dstLat, d.dstLng]), v = 55;
+  const p = d.pilot, link = p ? Math.max(0, 100 - segMeters([d.lat, d.lng], markerPos(p)) / droneSignalRangeM(p) * 100) : 0;
+  return [{ k: 'Target', v: d.target ? (ROLES[d.target._role]?.label ?? 'unit') : 'map point' }, { k: 'Time to target', v: mmss(toGo / v / TIME_SCALE) }, { k: 'Distance to go', v: fmtDist(toGo) },
+    { k: 'Battery', v: `${Math.round(batt)}% · ~${mmss(batt / .3 / TIME_SCALE)} left`, bar: batt }, { k: 'Video link', v: `${Math.round(link)}%`, bar: link, col: link > 40 ? '#5fc277' : '#e2c044' },
+    { k: 'Speed', v: `${Math.round(v * 3.6)} km/h` }, { k: 'Warhead', v: 'PG-7VL (RPG round), shaped charge' }, { k: 'Flown by', v: p ? SOLDIER_ROLES[crewInfo(p).flyer]?.label ?? '—' : '—' }];
+}
+setInterval(() => {
+  for (const m of allMarkers) { const mk = m._mavicMission?.droneMarker; if (m._role !== 'mavic' || !mk || mk._dcHook || !(m._side === userSide || _adminAuthed)) continue;
+    mk._dcHook = true; mk.on('click', e => { L.DomEvent.stop(e); droneCard(mk, `Mavic 3 — ${uName(m)}`, () => mavicRows(m)); }); }
+  for (const d of flyingFPVs) { const mk = d.droneMarker; if (!mk || mk._dcHook || d.remote || !d.pilot) continue; d.t0 ??= Date.now();
+    mk._dcHook = true; mk.on('click', e => { L.DomEvent.stop(e); droneCard(mk, 'FPV strike drone', () => fpvRows(d)); }); }
+}, 300);
+map.on('click', () => { if (DCARD.el && !DCARD.keep) closeDroneCard(); });
+
+// ═══ what each order does: a short description pops up over an order while the pointer is on it ═══
+const ODESC = {
+  toggleManual: 'Take direct control: WASD to move or drive, the mouse to aim, hold the left button to fire. E or Esc hands it back.',
+  redraw: 'Draw a new route for the unit by hand, point by point.', 'cancel-route': 'Stop where you are; the route is dropped.',
+  attack: 'Open fire on a spotted enemy — any distance; the further away, the fewer rounds find their mark.', 'attack-sel': 'Open fire with the selected soldiers on a spotted enemy.',
+  suppress: 'Pin a spotted enemy down with sustained fire: they go to ground, shoot back worse and move slower.', 'suppress-sel': 'Suppress with the selected soldiers.',
+  disengage: 'Cease fire and break off this fight.', 'disengage-def': 'Break contact and stop returning fire.',
+  'merge-nearest': 'Join the nearest friendly team of the same kind.', regroup: 'Call the detached teams of this squad back together.',
+  'fort-start': 'Dig in where you stand: scrape, then fighting positions, then trenches — better cover the longer they dig.', 'fort-sel': 'Dig in with the selected soldiers.', 'fort-stop': 'Stop digging.',
+  'trench-clear-': 'Assault the enemy trench in front of you.', 'embark:': 'Climb aboard the vehicle next to you.', bounding: 'Move in bounds: one half covers while the other moves.',
+  'hold-toggle': 'Hold this position: the unit will not move off on its own (retreats, fallbacks).', prone: 'Lie down: much harder to see and hit, slower to move; stand up to move freely.',
+  pace: 'Switch between walking and sprinting (sprinting tires them out in about a minute).', grenade: 'Throw a hand grenade — up to 35 m, choose how many and where.',
+  'direct-fire': 'Aim the main gun yourself at a point or a vehicle.', 'burst-fire-mode': 'Hold the left button to fire bursts where you point.',
+  'ammo-ap': 'Load armour-piercing rounds — for vehicles.', 'ammo-he': 'Load high-explosive rounds — for troops, positions and buildings.',
+  'veh-dismount': 'Let the troops aboard get out next to the vehicle.', 'mangal-install': 'Weld an anti-drone cage over the roof: it stops some FPV hits, then wears out.',
+  'mangal-remove': 'Take the cage off.', 'mangal-cancel': 'Stop fitting the cage.',
+  artillery: 'Fire mission: choose the target on the map; the gun fires the number of rounds set on its card.', 'art-fire-all': 'Fire everything left at the next target.', 'art-cancel': 'Stop firing — the rounds not yet fired stay with the gun.',
+  'art-ffe': 'Fire for effect: the gun has been adjusted by the drone — now fire the full series on the target.', 'art-n-': 'One round fewer per mission.', 'art-n+': 'One round more per mission.',
+  'fpv-strike': 'Launch the FPV drone that is armed and waiting on its launch spot: pick the target.', 'fpv-prep': 'The engineer takes a drone out to the launch spot, sets it down, powers it on, arms it, checks it and comes back.',
+  'fpv-cancel': 'Stop readying the drone.', 'establish-antenna': 'Set the antenna up: up a tree in a treeline, on a roof in a village, or on a mast in the open. Needed before any drone can fly.',
+  'ant-take': 'Take the antenna (or a relay of ours nearby) down and pack the kit.', 'ant-cancel': 'Stop setting up the antenna.',
+  scan: 'Fly the Mavic to a point and look around there.', 'mavic-aor-set': 'Draw the zone the Mavic should watch.', 'mavic-fly-zone': 'Send the Mavic over the zone: it climbs to 250 m and works the camera round it until the battery says come home.',
+  'mavic-aor-clear': 'Remove the recon zone.', patrol: 'Plan a patrol route for the Mavic.', 'relaunch-patrol': 'Fly the saved patrol again.', 'abort-mavic': 'Call the drone home now.',
+  'mz-cam': 'Take the camera: point it with the mouse, zoom with the wheel, move the drone with WASD; Esc gives it back.', 'mz-auto': 'Give the camera back to the automatic recon cycle.',
+  'mz-keep': 'Keep the drone up past the return level — it will land where the battery runs out and someone must walk out for it.', 'mz-fetch': 'Send a crewman to walk out and bring the landed drone back.',
+  'mz-adjust': 'Turn the drone to the artillery target and correct the gun’s aim round by round; the crew then waits for the order to fire for effect.', 'mz-release': 'Stop adjusting fire and go back to watching the zone.',
+  'toggle-recon': 'Fly the mission again automatically each time the drone is back and charged.', 'toggle-auto-batt': 'Change the battery straight away when the drone lands (uses a spare pack).',
+  'sup-unload': 'Unload everything into a supply dump here; units fetch from it on foot.', 'sup-give': 'Hand the supplies straight over to the unit alongside.', 'sup-home': 'Drive back to the rear supply point; the vehicle leaves the map there.',
+  'sup-fetch': 'Send men on foot to the nearest supply dump to carry back what the unit needs (about 25 kg each).',
+  'calc-horizon': 'Show what can be seen from here, hill by hill.', 'bda-start': 'Look over the target area to confirm what a strike did.', disband: 'Disband the unit — it leaves the battlefield.',
+};
+const ordPop = document.createElement('div'); ordPop.id = 'ord-pop'; document.body.appendChild(ordPop);
+{ const up = document.getElementById('unit-panel');
+  up.addEventListener('mouseover', e => {
+    const t = e.target.closest('.ord'); if (!t) return;
+    const k = t.dataset.k, base = k.replace(/[:-]\d.*$/, ''), d = ODESC[k] ?? ODESC[base] ?? ODESC[Object.keys(ODESC).find(x => k.startsWith(x)) ?? ''] ?? '';
+    ordPop.innerHTML = `<b>${esc(t.dataset.tip || k)}</b>${d && d !== t.dataset.tip ? `<span>${esc(d)}</span>` : ''}${t.dataset.hk ? `<kbd>${esc(t.dataset.hk)}</kbd>` : ''}${t.disabled ? '<i>Not available right now</i>' : ''}`;
+    const r = t.getBoundingClientRect(); ordPop.classList.add('show');
+    const w = ordPop.offsetWidth, h = ordPop.offsetHeight;
+    ordPop.style.left = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2)) + 'px'; ordPop.style.top = Math.max(6, r.top - h - 8) + 'px';
+  });
+  up.addEventListener('mouseout', e => { const t = e.target.closest('.ord'); if (t && !t.contains(e.relatedTarget)) ordPop.classList.remove('show'); });
+  up.addEventListener('click', () => ordPop.classList.remove('show')); }
+
+// ═══ guns: D-30 122 mm howitzer and 2B14 82 mm mortar, as they really shoot.
+// Range: D-30 15.4 km, 2B14 4.1 km. A fire mission is laid first (data worked out, the gun laid: ~45 s / ~20 s), then
+// fired at the gun's rate (D-30 ~6 rounds a minute, 2B14 ~13). Every mission starts with an aiming error — target
+// location, weather, the charge — of ~0.8% of the range for the howitzer and ~1.2% for the mortar (a few dozen
+// metres); every round then falls around that point, spread out along the line of fire much more than across it
+// (firing-table probable errors: D-30 at 10 km ±43 m long/short and ±11 m sideways; 2B14 at 3 km ±30 m and ±13 m).
+// About 3% of rounds are duds. A 122 mm shell kills or wounds most men within ~10 m and some out to ~30 m; an 82 mm
+// round within ~6 m, some to ~18 m. Cover, lying down and dug-in positions cut that hard.
+// Watched from a drone, each round's fall is corrected: the aiming error shrinks round by round, and once it is small
+// the crew holds the gun laid and waits for the order to fire for effect.
+// Crews: chief of section (works out the firing data, applies the corrections), gunner (lays the gun), loader, and
+// ammunition handlers. No chief: laying slower, worse first aim, corrections less effective. No gunner: someone else
+// lays — slower, and the rounds spread more. No loader: half the rate. No ammunition handlers: the rate drops after the
+// first few rounds. Fewer than two men: the gun cannot be served. ═══
+ART_RANGE_KM.artillery = 15.4; ART_RANGE_KM.mortar = 4.1;
+const GUNS = {
+  artillery: { v: 330, lay: 45000, int: 10000, PEr: R => .0035 * R + 8, PEd: R => .0008 * R + 3, bias: R => .008 * R + 15, A: .75, r0: 16, reach: 65, sz: 90 },   // lethal area ~600 m² (OF-462 ~630)
+  mortar:    { v: 140, lay: 20000, int: 4500,  PEr: R => .008 * R + 6,  PEd: R => .003 * R + 4,  bias: R => .012 * R + 10, A: .7, r0: 10.5, reach: 40, sz: 55 },   // ~250 m²
+};
+Object.assign(SOLDIER_ROLES, {
+  art_cmd: { label: 'Chief of section', short: 'CHF', icon: '◆', ammo: 4, rangeM: 300 }, art_gunner: { label: 'Gunner', short: 'GNR', icon: '◈', ammo: 4, rangeM: 300 },
+  art_loader: { label: 'Loader', short: 'LDR', icon: '●', ammo: 4, rangeM: 300 }, art_ammo: { label: 'Ammunition handler', short: 'AMM', icon: '○', ammo: 4, rangeM: 300 },
+  mor_cmd: { label: 'Mortar commander', short: 'CMD', icon: '◆', ammo: 4, rangeM: 300 }, mor_gunner: { label: 'Gunner', short: 'GNR', icon: '◈', ammo: 4, rangeM: 300 },
+  mor_loader: { label: 'Loader', short: 'LDR', icon: '●', ammo: 4, rangeM: 300 }, mor_ammo: { label: 'Ammunition bearer', short: 'AMM', icon: '○', ammo: 4, rangeM: 300 },
+});
+const GCREW = { artillery: ['art_cmd', 'art_gunner', 'art_loader', 'art_ammo', 'art_ammo'], mortar: ['mor_gunner', 'mor_loader', 'mor_cmd', 'mor_ammo'] };
+const GORDER = { artillery: ['art_cmd', 'art_gunner', 'art_loader', 'art_ammo'], mortar: ['mor_cmd', 'mor_gunner', 'mor_loader', 'mor_ammo'] };
+Object.assign(CREW_BADGE, {
+  art_cmd: { bg: '#c62828', t: 'Chief of section', svg: BG('<path stroke="none" d="M6 1.3l1.4 3 3.3.4-2.4 2.3.6 3.3L6 8.7l-2.9 1.6.6-3.3L1.3 4.7l3.3-.4z"/>') },
+  art_gunner: { bg: '#1e88e5', t: 'Gunner', svg: BG('<circle cx="6" cy="6" r="3.6" fill="none" stroke-width="1.3"/><path d="M6 .8v3M6 8.2v3M.8 6h3M8.2 6h3" stroke-width="1.3"/>') },
+  art_loader: { bg: '#f9a825', t: 'Loader', svg: BG('<path stroke="none" d="M4.3 4.6Q6 .8 7.7 4.6V11H4.3z"/>', true) },
+  art_ammo: { bg: '#6d4c41', t: 'Ammunition handler', svg: BG('<path stroke="none" d="M1.6 4.2L6 2l4.4 2.2v4.6L6 11 1.6 8.8z"/><path d="M1.6 4.2L6 6.4l4.4-2.2M6 6.4V11" stroke="#6d4c41" stroke-width=".9"/>') },
+});
+for (const [a, b] of [['mor_cmd', 'art_cmd'], ['mor_gunner', 'art_gunner'], ['mor_loader', 'art_loader'], ['mor_ammo', 'art_ammo']]) CREW_BADGE[a] = { ...CREW_BADGE[b], t: SOLDIER_ROLES[a].label };
+_DBADGE.mortar = { bg: '#6d4c41', svg: _GLYPH.mortar }; _DBADGE.artillery = { bg: '#6d4c41', svg: _GLYPH.artillery };
+const isGun = m => !!GCREW[m?._role];
+function gunCrewFix(m) {
+  if (!isGun(m) || m._removed) return;
+  let ch = false;
+  if (!m._soldiers?.length) { const n = Math.max(1, Math.min(GCREW[m._role].length, m._count || 3)); m._soldiers = GCREW[m._role].slice(0, n).map((r, i) => mkSoldier(r, i)); m._count = n; ch = true; }
+  const al = aliveSoldiers(m);
+  if (al.length > m._count && m._count >= 0) { const o = GORDER[m._role]; al.sort((a, b) => o.indexOf(b.role) - o.indexOf(a.role)); for (let i = 0; i < al.length - m._count; i++) al[i].alive = false; ch = true; }
+  const key = gunKits(m).join(','); if (ch || m._crewKey !== key) { m._crewKey = key; try { m.setIcon(soldierIcon(m._side, m._count, m._role)); } catch (e) {} }
+}
+const gunSoldiers = m => { const o = GORDER[m._role] ?? []; return aliveSoldiers(m).filter(s => !s.away).sort((a, b) => o.indexOf(a.role) - o.indexOf(b.role)); };
+const gunKits = m => gunSoldiers(m).map(s => s.role);
+{ const base = window.crewKits; window.crewKits = m => isGun(m) ? gunKits(m) : base(m); }
+{ const base = window.figSoldiers; window.figSoldiers = m => isGun(m) ? gunSoldiers(m) : base(m); }
+setInterval(() => { for (const m of allMarkers) if (isGun(m)) gunCrewFix(m); }, 1500);
+{ const base = createMarker; createMarker = function () { const m = base.apply(this, arguments); try { if (isGun(m)) gunCrewFix(m); } catch (e) {} return m; }; }
+function gunCrew(m) {
+  const al = gunSoldiers(m).map(s => s.role), has = r => al.some(x => x.endsWith(r));
+  const cmd = has('_cmd'), gnr = has('_gunner'), ldr = has('_loader'), amm = al.filter(x => x.endsWith('_ammo')).length;
+  return { n: al.length, cmd, gnr, ldr, amm, lay: (cmd ? 1 : 1.6) * (gnr ? 1 : 1.8), disp: gnr ? 1 : 1.3, bias: (cmd ? 1 : 1.25) * (gnr ? 1 : 1.5), int: ldr ? 1 : 2, corr: cmd ? .35 : .55 };
+}
+function gunAim(m, R) {                                       // the mission's aiming error (north, east metres)
+  const G = GUNS[m._role], c = gunCrew(m), s = G.bias(R) * c.bias / 1.1774;   // a Gaussian whose median radius is the figure above
+  return [gauss() * s, gauss() * s];
+}
+function gunRound(m, S) {
+  const G = GUNS[m._role], c = gunCrew(m), from = markerPos(m), R = segMeters(from, [S.lat, S.lng]), br = bearingDeg(from, [S.lat, S.lng]) * D2R;
+  const along = gauss() * G.PEr(R) / .6745 * c.disp, across = gauss() * G.PEd(R) / .6745 * c.disp;
+  const dn = S.bias[0] + along * Math.cos(br) - across * Math.sin(br), de = S.bias[1] + along * Math.sin(br) + across * Math.cos(br);
+  return llAdd([S.lat, S.lng], dn, de);
+}
+// what a round does where it lands
+function gunHit(m, p) {
+  const G = GUNS[m._role], label = m._role === 'mortar' ? 'Mortar' : 'Artillery', now = Date.now(); let cas = 0, units = [];
+  for (const u of [...allMarkers]) {
+    if (u._removed) continue;
+    const d0 = segMeters(markerPos(u), p); if (d0 > G.reach + 40) continue;
+    if (d0 < 120) u._suppressedUntil = Math.max(u._suppressedUntil || 0, now + 20000 / TIME_SCALE);
+    if (VEHICLE_ARMOR[u._role]) {
+      if (d0 > G.reach * .45) continue;
+      const direct = d0 <= (m._role === 'mortar' ? 3.5 : 6);
+      if (!direct && Math.random() > .55 * (1 - d0 / (G.reach * .45))) continue;
+      applyVehicleHit(u, resolveVehicleHit(u, direct ? 'shell' : 'frag', p, { top: direct || Math.random() < .5 }), m); units.push(u); continue;
+    }
+    const fl = u._fortLevel ?? 0, ter = terrainAt(markerPos(u)), cover = (1 - (FORT_COVER.artillery[fl] ?? 0)) * (u._prone ? .5 : 1) * (ter === 'urban' ? .5 : ter === 'forest' ? .85 : 1);
+    const al = aliveSoldiers(u), pts = GFX.figPoints(u, true); let k = 0;
+    pts.forEach((q, i) => { if (u._soldiers?.length && !al[i]) return; const d = segMeters(q, p), pk = G.A * Math.exp(-Math.pow(d / G.r0, 2)); if (Math.random() < pk * cover) k++; });
+    if (!u._soldiers?.length && pts.length === 0) { const pk = G.A * Math.exp(-Math.pow(d0 / G.r0, 2)); if (Math.random() < pk * cover) k = 1; }
+    if (fl > 0) damageFortification(u, d0, G.reach, m._role === 'mortar' ? 'mortar' : 'arty');
+    if (k) { const dead = damageUnit(u, Math.min(k, u._count)); cas += k; units.push(u); unitLog(u, `${label} round ${Math.round(d0)} m away — ${dead ? 'destroyed' : `−${k}`}`); if (!dead) fbSyncAnyUnit(u); }
+  }
+  const txt = cas || units.length ? `${label} BDA — ${cas} casualt${cas === 1 ? 'y' : 'ies'} · ${units.map(u => ROLES[u._role]?.label ?? u._role).join(', ')}` : `${label} — round landed, nothing hit`;
+  confirmOrQueue(m._side, p[0], p[1], [{ marker: m, text: txt }], txt);
+  return cas;
+}
+// a fire mission: n rounds at a target (the same target keeps the corrected aim); mode 'adjust' fires one at a time
+function gunFire(m, ll, n, mode) {
+  if (!isGun(m) || !allMarkers.includes(m)) return;
+  const c = gunCrew(m); if (c.n < 2) { showToast('Not enough men left to serve the gun', '#ef5350'); return; }
+  if (!(m._ammo > 0)) { showToast('No rounds left — bring some with a supply run', '#ef5350'); return; }
+  const tgt = [ll.lat ?? ll[0], ll.lng ?? ll[1]], from = markerPos(m), R = segMeters(from, tgt), G = GUNS[m._role];
+  if (R > ART_RANGE_KM[m._role] * 1000) { showToast(`Out of range — ${ART_RANGE_KM[m._role]} km`, '#ef5350'); return; }
+  gunStop(m, true);
+  const old = m._artS, same = old && segMeters([old.lat, old.lng], tgt) < 30;
+  const S = m._artS = { lat: tgt[0], lng: tgt[1], n: Math.max(1, Math.min(n, m._ammo)), fired: 0, bias: same ? old.bias : gunAim(m, R), ready: same ? old.ready : false, mode: mode ?? 'ffe', obs: same ? old.obs : null, laid: same && old.laid, t: Date.now() };
+  if (!same) { S.laid = false; S.ready = false; }
+  const layMs = S.laid ? 4000 : G.lay * c.lay;
+  progStart(m, 'art', mode === 'adjust' ? 'Laying the gun — ranging round' : `Laying the gun — ${S.n} round${S.n > 1 ? 's' : ''}`, layMs / TIME_SCALE);
+  unitLog(m, `${m._role === 'mortar' ? 'Mortar' : 'Artillery'} mission: ${mode === 'adjust' ? 'ranging for the drone' : `${S.n} round${S.n > 1 ? 's' : ''}`} at ${fmtDist(R)}`);
+  S.tmr = setTimeout(() => { S.laid = true; gunShoot(m, S); }, layMs / TIME_SCALE);
+  if (activePanel === m) renderPanel();
+}
+function gunShoot(m, S) {
+  if (m._artS !== S || !allMarkers.includes(m)) return;
+  const G = GUNS[m._role], c = gunCrew(m);
+  if (!(m._ammo > 0) || c.n < 2) { gunStop(m); return; }
+  m._ammo--; S.fired++;
+  const p = gunRound(m, S), from = markerPos(m), R = segMeters(from, p), flightMs = R / G.v * 1000 / TIME_SCALE;
+  SND.shot('tankHE', from);
+  const dud = Math.random() < .03;
+  if (!dud) launchShell(m, { targetLatlng: L.latLng(p[0], p[1]), flightMs });
+  else { const mk = L.marker(from, { icon: shellIcon(m._role === 'mortar'), interactive: false }).addTo(map); setTimeout(() => map.removeLayer(mk), 1500); }
+  setTimeout(() => {
+    if (!dud) gunHit(m, p); else unitLog(m, 'A dud — the round did not go off');
+    if (S.obs) gunObserve(m, S, p);
+  }, flightMs);
+  const more = S.mode === 'adjust' ? false : S.fired < S.n;
+  progSet(m, 'art', S.mode === 'adjust' ? 'Ranging round in the air' : `Firing — ${S.fired}/${S.n}`, more ? G.int * c.int * (S.fired >= 4 && !c.amm ? 1.4 : 1) / TIME_SCALE : flightMs);
+  if (more) S.tmr = setTimeout(() => gunShoot(m, S), G.int * c.int * (S.fired >= 4 && !c.amm ? 1.4 : 1) / TIME_SCALE);
+  else S.tmr = setTimeout(() => { if (m._artS === S) { progEnd(m, 'art'); if (S.mode !== 'adjust') unitLog(m, `Mission complete — ${S.fired} round${S.fired > 1 ? 's' : ''} fired`); if (activePanel === m) renderPanel(); } }, flightMs + 300);
+  if (activePanel === m) renderPanel();
+}
+function gunStop(m, quiet) { const S = m._artS; if (S) clearTimeout(S.tmr); progEnd(m, 'art'); if (!quiet && S) { unitLog(m, 'Firing stopped'); S.n = S.fired; } if (activePanel === m) renderPanel(); }
+// the drone watches where the round fell: the crew corrects; once the error is small they hold, laid, for orders
+function gunObserve(m, S, p) {
+  const mav = allMarkers.find(u => u._uid === S.obs), mis = mav?._mavicMission;
+  if (!mis || mis.adjust !== m._uid || mis.phase !== 'z-scan' || segMeters([mis.lat, mis.lng], p) > 3500) return;
+  const miss = segMeters([S.lat, S.lng], p), c = gunCrew(m), k = c.corr * (crewInfo(mav).eyes ? 1 : 1.5);
+  S.bias = [S.bias[0] * k, S.bias[1] * k];
+  const err = Math.hypot(S.bias[0], S.bias[1]), PEr = GUNS[m._role].PEr(segMeters(markerPos(m), [S.lat, S.lng]));
+  unitLog(mav, `Fall of shot: ${Math.round(miss)} m off — correction sent`); unitLog(m, `Correction from the drone: round fell ${Math.round(miss)} m off`);
+  if (S.mode !== 'adjust') return;
+  if (err <= Math.max(12, PEr * .9)) {
+    S.ready = true; progEnd(m, 'art');
+    unitLog(m, 'Adjusted — gun laid on the target, waiting for orders');
+    if (m._side === userSide) showToast(`${m._role === 'mortar' ? 'Mortar' : 'Howitzer'} adjusted on target — laid and waiting for orders (fire for effect)`, '#69f0ae', 7000);
+    if (activePanel === m || activePanel === mav) renderPanel();
+  } else S.tmr = setTimeout(() => gunShoot(m, S), Math.max(6000, GUNS[m._role].int * 1.5) * c.int / TIME_SCALE);
+}
+function adjustStart(mav, gun) {
+  const mis = mav._mavicMission, S = gun._artS; if (!mis || !S) return;
+  if (mis.adjust) { const g0 = allMarkers.find(u => u._uid === mis.adjust); if (g0?._artS) g0._artS.obs = null; }
+  mis.adjust = gun._uid; if (MZ.cam === mav) mzCam(mav, false);
+  unitLog(mav, `Adjusting fire for the ${gun._role === 'mortar' ? 'mortar' : 'howitzer'}`);
+  const tgt = L.latLng(S.lat, S.lng);
+  gunFire(gun, tgt, 1, 'adjust'); gun._artS.obs = mav._uid;
+  if (activePanel === mav) renderPanel();
+}
+function adjustable(mav) {
+  const poly = mav._mavicAorPoly, mis = mav._mavicMission; if (!poly?.length || mis?.type !== 'zone2' || mis.phase !== 'z-scan') return [];
+  return allMarkers.filter(g => isGun(g) && g._side === mav._side && g._artS && Date.now() - g._artS.t < 15 * 60e3 && pointInPoly([g._artS.lat, g._artS.lng], poly));
+}
+// the panel: rounds per mission, fire for effect, adjustment from the drone
+{ const base = _buildActTab;
+  _buildActTab = function (m, now, moving) {
+    let h = base.apply(this, arguments);
+    try {
+      if (isGun(m) && (m._side === userSide || _adminAuthed)) {
+        h = dropButtons(h, /_pa\('(art-fire-all|rep-1|rep\+1)'\)/);
+        const n = Math.max(1, Math.min(m._artN ?? 4, Math.max(1, m._ammo ?? 1))), S = m._artS, c = gunCrew(m);
+        if (S?.ready && !PROG.get(m)?.has('art')) h += _pb(`Fire for effect — ${n} round${n > 1 ? 's' : ''} on the adjusted target`, '⊛', 'atk', "_pa('art-ffe')", !(m._ammo > 0));
+        if (PROG.get(m)?.has('art')) h += _pb('Stop firing', '✕', 'atk', "_pa('art-cancel')");
+      }
+      if (m._role === 'mavic' && !m._detail && (m._side === userSide || _adminAuthed)) {
+        const mis = m._mavicMission;
+        if (mis?.adjust) h += _pb('Stop adjusting fire — back to the recon cycle', '⟳', 'on', "_pa('mz-release')");
+        else for (const g of adjustable(m)) h += _pb(`Adjust fire for the ${g._role === 'mortar' ? 'mortar' : 'howitzer'} (target in the zone)`, '◎', 'atk', `_pa('mz-adjust:${g._uid}')`);
+      }
+    } catch (e) { console.warn('panel', e); }
+    return h;
+  }; }
+window._artN = v => { const m = activePanel; if (!m) return; m._artN = Math.max(1, Math.min(Math.max(1, m._ammo ?? 1), Math.round(+v || 1))); renderPanel(); };
+ORD['art-ffe'] = ['burst', 'Fire for effect', 'V']; ORD['art-n-'] = ['dot', 'Fewer', '']; ORD['art-n+'] = ['dot', 'More', '']; ORD['mz-adjust'] = ['mission', 'Adjust fire', 'J']; ORD['mz-release'] = ['repeat', 'Recon', 'J'];
+{ const base = window._pa;
+  window._pa = function (a) {
+    const m = activePanel;
+    if (m && isGun(m)) {
+      if (a === 'art-n-' || a === 'art-n+') { m._artN = Math.max(1, Math.min(Math.max(1, m._ammo ?? 1), (m._artN ?? 4) + (a === 'art-n+' ? 1 : -1))); renderPanel(); return; }
+      if (a === 'art-ffe') { const S = m._artS; if (S) gunFire(m, L.latLng(S.lat, S.lng), m._artN ?? 4, 'ffe'); return; }
+      if (a === 'art-cancel' && m._artS) { gunStop(m); return; }
+      if (a === 'art-fire-all') { m._artN = m._ammo; }
+    }
+    if (m?._role === 'mavic') {
+      if (a.startsWith('mz-adjust:')) { const g = allMarkers.find(u => u._uid === a.slice(10)); if (g) adjustStart(m, g); return; }
+      if (a === 'mz-release') { const mis = m._mavicMission, g = allMarkers.find(u => u._uid === mis?.adjust); if (g?._artS) { g._artS.obs = null; if (g._artS.mode === 'adjust' && !g._artS.ready) gunStop(g, true); } if (mis) { mis.adjust = null; mis.stepEnd = 0; } renderPanel(); return; }
+    }
+    return base.apply(this, arguments);
+  }; }
+// every fire mission (map click, manual control, standing orders) goes through the new gun model
+startArtilleryPrep = function (unit, latlng) { gunFire(unit, latlng, unit._artN ?? 4, 'ffe'); };
+// the drone card offers the adjustment too
+{ const base = mavicRows; mavicRows = m => { const r = base(m); if (r && m._mavicMission?.adjust) { const g = allMarkers.find(u => u._uid === m._mavicMission.adjust); if (g?._artS) r.splice(1, 0, { k: 'Adjusting', v: g._artS.ready ? 'gun adjusted — waiting for orders' : `round ${g._artS.fired}, error ~${Math.round(Math.hypot(...g._artS.bias))} m` }); } return r; }; }
+// gun crews on the unit card
+{ const base = unitCard;
+  unitCard = function (m) {
+    const h = base.apply(this, arguments);
+    if (!isGun(m) || (m._side !== userSide && !_adminAuthed)) return h;
+    const al = gunSoldiers(m).map(s => s.role), roles = [...new Set(GCREW[m._role])];
+    const chips = roles.map(r => { const B = CREW_BADGE[r], up = al.includes(r), cnt = al.filter(x => x === r).length; return `<span class="hu-cm${up ? '' : ' dead'}" title="${B.t}${up ? '' : ' — lost'}"><i style="background:${B.bg}">${B.svg}</i>${B.t.split(' ')[0]}${cnt > 1 ? ' ×' + cnt : ''}</span>`; }).join('');
+    const c = gunCrew(m), n = Math.max(1, Math.min(m._artN ?? 4, Math.max(1, m._ammo ?? 1))), notes = [];
+    if (!c.cmd) notes.push('no chief: slower laying, worse first aim'); if (!c.gnr) notes.push('no gunner: slower, more spread'); if (!c.ldr) notes.push('no loader: half the rate'); if (!c.amm && c.n >= 2) notes.push('no ammunition handlers: rate drops');
+    if (c.n < 2) notes.push('<b>too few men to fire</b>');
+    const S = m._artS, st = S?.ready ? `<div class="hu-cn"><b class="ok">Adjusted on target — laid, waiting for orders</b></div>` : '';
+    const ctl = `<div class="art-n">Rounds per mission <button onclick="window._artStep(-1)">−</button><input type="number" min="1" max="${m._ammo ?? 1}" value="${n}" onchange="window._artN(this.value)" onkeydown="event.stopPropagation()"><button onclick="window._artStep(1)">+</button><span>of ${m._ammo ?? 0}</span></div>`;
+    return h.replace('<div class="hu-foot">', `<div class="hu-crew">${chips}${notes.length ? `<div class="hu-cn">${notes.join(' · ')}</div>` : ''}</div>${st}${ctl}<div class="hu-foot">`);
+  }; }
+window._artStep = d => { const m = activePanel; if (!m) return; m._artN = Math.max(1, Math.min(Math.max(1, m._ammo ?? 1), (m._artN ?? 4) + d)); renderPanel(); };
+GFX.guns = { GUNS, gunFire, gunStop, gunCrew, gunRound, gunHit, adjustStart, adjustable };
+
+// ═══ supply dialog: asking for more than fits takes as much as fits (and a smaller vehicle trims the list in order) ═══
+openSupply = function () {
+  let p = document.getElementById('sup-panel'); if (p) p.remove();
+  if (!userSide) return;
+  p = document.createElement('div'); p.id = 'sup-panel'; p.className = 'show';
+  const side = userSide, S = { role: 'pickup', cargo: {} };
+  const veh = ['car', 'pickup', 'apc', 'ifv', 'tank'].map(r => { const c = capOf(r, side); return `<label class="sp-veh"><input type="radio" name="spv" value="${r}"${r === S.role ? ' checked' : ''}><b>${GFX.model(r, side)?.name ?? r}</b><small>${ROLES[r]?.label ?? r} · ${c.kg} kg · ${c.L.toLocaleString('en-US')} L</small></label>`; }).join('');
+  const rows = Object.entries(CARGO).map(([k, c]) => `<div class="sp-row" data-k="${k}"><span><b>${c.n}</b><small>${c.u} · ${c.kg} kg · ${c.L} L</small></span><button data-d="-1">−</button><input type="number" min="0" value="0" onkeydown="event.stopPropagation()"><button data-d="1">+</button></div>`).join('');
+  const out = allMarkers.filter(u => u._side === side && u._supplyRun && !u._removed);
+  p.innerHTML = `<div class="cf-head"><b>Supply run</b><button class="cf-x" title="Close">×</button></div><div class="cf-body">
+    <h4>Vehicle</h4><div class="sp-vehs">${veh}</div>
+    <h4>Load</h4><div class="sp-rows">${rows}</div><div class="sp-note"></div>
+    <div class="sp-bars"><div class="sp-bar"><i id="sp-kg"></i><span id="sp-kgv"></span></div><div class="sp-bar"><i id="sp-l"></i><span id="sp-lv"></span></div></div>
+    <div class="sp-from">Leaves from the rear supply point (your rearmost deployment point, or 1.5 km behind your lines). Up to 4 vehicles out at a time. Shift+click ± for tens.</div>
+    <div class="cf-foot"><button class="sp-go">Load and send</button></div>
+    ${out.length ? `<h4>Out now</h4>${out.map(u => `<div class="sp-out" data-uid="${u._uid}">${GFX.model(u._role, u._side)?.name ?? u._role} — ${cargoTxt(u._cargo)}</div>`).join('')}` : ''}</div>`;
+  document.body.appendChild(p);
+  const note = p.querySelector('.sp-note');
+  // the most of item k that still fits beside everything else
+  const room = k => { const cap = capOf(S.role, side), o = loadOf(Object.fromEntries(Object.entries(S.cargo).filter(([x]) => x !== k))); return Math.max(0, Math.floor(Math.min((cap.kg - o.kg) / CARGO[k].kg, (cap.L - o.L) / CARGO[k].L) + 1e-9)); };
+  const setK = (k, want) => {
+    const mx = room(k), v = Math.max(0, Math.min(Math.floor(+want || 0), mx));
+    S.cargo[k] = v; p.querySelector(`.sp-row[data-k="${k}"] input`).value = v;
+    note.textContent = want > mx ? `${CARGO[k].n}: only ${mx} more fit — set to the most this vehicle can take` : '';
+  };
+  const upd = () => {
+    const cap = capOf(S.role, side), ld = loadOf(S.cargo);
+    p.querySelector('#sp-kg').style.width = Math.min(100, ld.kg / cap.kg * 100) + '%'; p.querySelector('#sp-l').style.width = Math.min(100, ld.L / cap.L * 100) + '%';
+    p.querySelector('#sp-kgv').textContent = `Weight ${Math.round(ld.kg)} / ${cap.kg} kg`; p.querySelector('#sp-lv').textContent = `Volume ${Math.round(ld.L)} / ${cap.L} L`;
+    p.querySelector('.sp-go').disabled = !ld.kg;
+  };
+  p.addEventListener('change', e => { if (e.target.name === 'spv') { S.role = e.target.value; const want = { ...S.cargo }; S.cargo = {}; let cut = false;
+    for (const k of Object.keys(CARGO)) if (want[k]) { setK(k, want[k]); if (S.cargo[k] < want[k]) cut = true; }
+    note.textContent = cut ? 'The load was trimmed to what this vehicle can carry' : ''; upd(); } });
+  p.addEventListener('input', e => { const r = e.target.closest('.sp-row'); if (!r) return; setK(r.dataset.k, e.target.value); upd(); });
+  p.addEventListener('click', e => {
+    const b = e.target.closest('button[data-d]'); if (b) { const r = b.closest('.sp-row'), k = r.dataset.k; setK(k, (S.cargo[k] ?? 0) + (+b.dataset.d) * (e.shiftKey ? 10 : 1)); upd(); return; }
+    if (e.target.closest('.cf-x')) { p.remove(); return; }
+    const o = e.target.closest('.sp-out'); if (o) { const u = allMarkers.find(x => x._uid === o.dataset.uid); if (u) { map.setView(u.getLatLng(), Math.max(map.getZoom(), 16)); selClear(); selUnit(u); activePanel = u; renderPanel(); } return; }
+    if (e.target.closest('.sp-go')) { const c = {}; for (const k in S.cargo) if (S.cargo[k] > 0) c[k] = S.cargo[k]; if (dispatchSupply(side, S.role, c)) p.remove(); }
+  });
+  upd();
+};
+window.openSupply = openSupply;
+
+// ═══ unloading and handing over, seen: the crew carries the crates out of the back of the vehicle to the dump (or to
+// the unit) and walks back for the next, until it is done; the pile on the ground grows as they go ═══
+function vehRear(v) { const M = GFX.model(v._role, v._side), h = (v._heading ?? 0) * D2R, L0 = (M?.L ?? 5) / 2 + .6; return llAdd(markerPos(v), -Math.cos(h) * L0, -Math.sin(h) * L0); }
+function crateRelay(v, to, ms, onTrip) {
+  const crew = aliveSoldiers(v).filter(s => !s.away).slice(0, 3); if (!crew.length) return () => {};
+  const end = Date.now() + ms, ws = new Set(); let stop = false;
+  const trip = (s, delay) => setTimeout(() => {
+    if (stop || Date.now() > end - 1500 / TIME_SCALE || !allMarkers.includes(v)) return;
+    const from = vehRear(v), there = llAdd(to, (Math.random() - .5) * 2, (Math.random() - .5) * 2);
+    const w1 = walker(v, s, [from, there], 1.25, () => { ws.delete(w1); onTrip?.();
+      const w2 = walker(v, s, [there, vehRear(v)], 1.5, () => { ws.delete(w2); back(w2); trip(s, 600 / TIME_SCALE); }); ws.add(w2); }, '📦');
+    ws.add(w1);
+  }, delay);
+  crew.forEach((s, i) => trip(s, i * 1400 / TIME_SCALE));
+  return () => { stop = true; for (const w of ws) { walkerStop(w); } for (const s of crew) s.away = false; };
+}
+{ const base = unload;
+  unload = function (v) {
+    const ld = loadOf(v._cargo); if (!ld.kg || movingMarkers.has(v) || manualCtl?.unit === v) return base.apply(this, arguments);
+    const ms = Math.max(10000, ld.kg * 110) / TIME_SCALE, spot = llAdd(markerPos(v), 4, 5);
+    let n = 0, pile = null;
+    const stop = crateRelay(v, spot, ms, () => { n++; if (!pile) pile = L.marker(spot, { icon: cacheIcon(n, true), interactive: false, zIndexOffset: -200 }).addTo(map); else pile.setIcon(cacheIcon(n, true)); });
+    setTimeout(() => { stop(); if (pile) map.removeLayer(pile); }, ms + 50);
+    return base.apply(this, arguments);
+  }; }
+{ const base = handOver;
+  handOver = function (v, u) {
+    const n = needs(u), kg = Object.keys(n).reduce((t, k) => t + Math.min(n[k], v._cargo?.[k] ?? 0) * CARGO[k].kg, 0);
+    if (kg) { const ms = Math.max(6000, kg * 90) / TIME_SCALE, stop = crateRelay(v, markerPos(u), ms); setTimeout(stop, ms + 50); }
+    return base.apply(this, arguments);
+  }; }
+
+// ═══ collision boxes. Every vehicle has its hull's footprint (length × width, a little margin); every soldier a body.
+// A vehicle does not drive into another vehicle, a wreck or a man: the driver eases round if there is room (a turn of
+// up to 60° either way), otherwise stops and waits. Manual driving bumps to a stop. A unit standing inside a vehicle's
+// footprint steps clear of it. ═══
+function hullBox(role, side, p, h) { const M = GFX.model(role, side); return { p, h: (h ?? 0) * D2R, hl: (M?.L ?? 6) / 2 + .3, hw: (M?.W ?? 3) / 2 + .25 }; }
+function boxLocal(b, q) { const kx = 111320 * Math.cos(b.p[0] * D2R), dy = (q[0] - b.p[0]) * 111320, dx = (q[1] - b.p[1]) * kx; return [dx * Math.sin(b.h) + dy * Math.cos(b.h), dx * Math.cos(b.h) - dy * Math.sin(b.h)]; }
+const inBox = (b, q, pad = 0) => { const [f, s] = boxLocal(b, q); return Math.abs(f) <= b.hl + pad && Math.abs(s) <= b.hw + pad; };
+function boxPts(b) { const out = [b.p]; for (const [f, s] of [[1, 1], [1, -1], [-1, 1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const F = f * b.hl, Sd = s * b.hw; out.push(llAdd(b.p, F * Math.cos(b.h) - Sd * Math.sin(b.h), F * Math.sin(b.h) + Sd * Math.cos(b.h))); } return out; }
+const boxesHit = (a, b) => boxPts(a).some(q => inBox(b, q)) || boxPts(b).some(q => inBox(a, q));
+function obstacles(m, q) {
+  const out = [];
+  for (const o of allMarkers) {
+    if (o === m || o._removed) continue; const op = markerPos(o), d = segMeters(op, q); if (d > 16) continue;
+    if (VEHICLE_ARMOR[o._role]) out.push({ o, box: hullBox(o._role, o._side, op, o._heading) });
+    else if (isFoot(o) || o._role === 'artillery') out.push({ o, men: GFX.figPoints(o, true) });
+  }
+  for (const w of GFX.wrecks ?? []) if (segMeters([w.lat, w.lng], q) < 16) out.push({ wreck: w, box: { p: [w.lat, w.lng], h: (w.hdg ?? 0) * D2R, hl: (w.M?.L ?? 6) / 2 + .2, hw: (w.M?.W ?? 3) / 2 + .2 } });
+  return out;
+}
+function vehBlocked(m, q, h) {
+  if (!VEHICLE_ARMOR[m._role]) return null;
+  const me = hullBox(m._role, m._side, q, h), was = hullBox(m._role, m._side, markerPos(m), m._heading);
+  for (const ob of obstacles(m, q)) {
+    if (ob.box) { if (boxesHit(me, ob.box) && !(boxesHit(was, ob.box) && segMeters(ob.box.p, q) >= segMeters(ob.box.p, markerPos(m)))) return ob; }
+    else for (const f of ob.men) if (inBox(me, f, .25) && !inBox(was, f, .25)) return ob;
+  }
+  return null;
+}
+function vehAvoid(m, p, h, step) {
+  for (const da of [20, -20, 40, -40, 60, -60]) {
+    const hh = (h + da + 360) % 360, q = vehStep(m, hh, step);
+    if (drivePassable(m, p, q) && !vehBlocked(m, q, hh)) return { q, h: hh };
+  }
+  return null;
+}
+window.vehBlocked = vehBlocked; window.vehAvoid = vehAvoid;
+// boxed in: the driver works out a way round — two waypoints beside the obstacle, on the side it is already leaning to
+function vehDetour(m, st, ob) {
+  const now = performance.now(); if (st._detT > now) return false;
+  const p = markerPos(m), R = st.route, nxt = R[Math.min(R.length - 1, st.seg + 1)]; if (!nxt) return false;
+  const O = ob.box ? ob.box.p : (() => { const f = ob.men ?? []; return f.length ? [f.reduce((t, q) => t + q[0], 0) / f.length, f.reduce((t, q) => t + q[1], 0) / f.length] : markerPos(ob.o); })();
+  const rObs = ob.box ? Math.max(ob.box.hl, ob.box.hw) : 6, M = GFX.model(m._role, m._side), rMe = (M?.W ?? 3) / 2 + .6, d = rObs + rMe + 2.5;
+  const dir = bearingDeg(p, nxt) * D2R, fx = Math.sin(dir), fy = Math.cos(dir);
+  const kx = 111320 * Math.cos(p[0] * D2R), ox = (O[1] - p[1]) * kx, oy = (O[0] - p[0]) * 111320, side = (fx * oy - fy * ox) > 0 ? 1 : -1;   // obstacle left of the line → pass right
+  for (const sd of [side, -side]) {
+    const lx = fy * sd, ly = -fx * sd, w1 = llAdd(O, ly * d - fy * rObs, lx * d - fx * rObs), w2 = llAdd(O, ly * d + fy * (rObs + 2), lx * d + fx * (rObs + 2));
+    if (!drivePassable(m, p, w1) || !drivePassable(m, w1, w2) || vehBlocked(m, w1, bearingDeg(p, w1)) || vehBlocked(m, w2, bearingDeg(w1, w2))) continue;
+    R.splice(st.seg + 1, 0, w1, w2); st._detT = now + 4000; st._hd = true;
+    unitLog(m, `Going round ${blkName(ob)}`); return true;
+  }
+  st._detT = now + 2000; return false;
+}
+window.vehDetour = vehDetour;
+const blkName = ob => ob.wreck ? 'a wreck' : VEHICLE_ARMOR[ob.o?._role] ? (GFX.model(ob.o._role, ob.o._side)?.name ?? 'a vehicle') : 'troops';
+window.blkName = blkName;
+// men standing in a vehicle's footprint step out of it
+setInterval(() => {
+  const vs = allMarkers.filter(v => VEHICLE_ARMOR[v._role] && !v._removed);
+  if (!vs.length) return;
+  for (const u of allMarkers) {
+    if (u._removed || !isFoot(u) || !mine(u) || manualCtl?.unit === u) continue;
+    const p = markerPos(u);
+    for (const v of vs) {
+      const vp = markerPos(v); if (segMeters(vp, p) > 10) continue;
+      const b = hullBox(v._role, v._side, vp, v._heading); if (!inBox(b, p, .6)) continue;
+      const [f, s] = boxLocal(b, p), out = (b.hw + 1.2) * (s >= 0 ? 1 : -1), dS = out - s;
+      u.setLatLng(llAdd(p, -dS * Math.sin(b.h), dS * Math.cos(b.h))); break;
+    }
+  }
+}, 400);
+GFX.col = { vehBlocked, vehAvoid, hullBox, inBox, boxesHit }; GFX.sup.unload = v => unload(v); GFX.sup.handOver = (v, u) => handOver(v, u); GFX.mz.zoneStart = m => zoneStart(m);
 })();
 
 </script>
