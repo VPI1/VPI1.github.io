@@ -1359,6 +1359,7 @@ function _unitBody(side, count, role, mangalHp, ghost, kits) {
     pos = pos.map(([x, y]) => [x, y + .35]);
   }
   if (kits?.detail) { eq = ''; pos = _FORM[n].map(p => [...p]); }      // away from the gun
+  else if (kits?.packed) eq = '';                                      // a packed mortar is carried
   const xs = pos.map(p => Math.abs(p[0])), ys = pos.map(p => Math.abs(p[1]));
   const gw = 2 * Math.max(.6, ...xs) + (role === 'artillery' && !kits?.detail ? .6 : 0);
   const gh = Math.max(2 * Math.max(.6, ...ys) + (eq ? .4 : 0), kits?.detail ? 0 : role === 'artillery' ? 3.4 : role === 'mortar' ? 2.4 : 0);
@@ -1374,12 +1375,13 @@ const _SHORT_NAME = { tank: { red: 'T-72B3', blue: 'T-64BV' }, ifv: { red: 'BMP-
   infantry: 'Infantry', mortar: 'Mortar', artillery: 'D-30', mavic: 'Mavic', fpv: 'FPV' };
 const _unitShortName = (role, side) => { const n = _SHORT_NAME[role]; return typeof n === 'object' ? n[side] ?? n.red : n ?? role; };
 function soldierIcon(side, count, role = '', mangalHp = null, kits = null) {
-  const b = _unitBody(side, count, role, mangalHp, false, kits);
+  const b = _unitBody(side, count, role, mangalHp, false, kits), _sr = kits?.detail ? 'infantry' : role;
+  const _snm = kits?.detail ? (role === 'artillery' || role === 'mortar' ? 'Gunners' : 'Crewmen') : _unitShortName(role, side);
   const label = ROLES[role]?.label ?? role;
   return L.divIcon({
     className: '',
     html: `<div class="soldier-marker ${b.cls} u-${side}" style="${b.style}" title="${label} · ${count}">${b.html}
-        <div class="u-tag">${_GLYPH[role] ?? ''}<b>${count}</b><span class="u-bars"><i class="ub-m"></i><i class="ub-a"></i></span></div><div class="u-nm">${_unitShortName(role, side)} (${count})</div><div class="u-sym r-${role} s-${side}${role === 'infantry' && count > 1 ? ' multi' : ''}"></div><div class="u-sbars"><i class="ub-m"></i><i class="ub-a"></i></div>
+        <div class="u-tag">${_GLYPH[_sr] ?? ''}<b>${count}</b><span class="u-bars"><i class="ub-m"></i><i class="ub-a"></i></span></div><div class="u-nm">${_snm} (${count})</div><div class="u-sym r-${_sr} s-${side}${_sr === 'infantry' && count > 1 ? ' multi' : ''}"></div><div class="u-sbars"><i class="ub-m"></i><i class="ub-a"></i></div>
         ${mangalHp > 0 ? `<div class="u-mangal">⧦${mangalHp}</div>` : ''}</div>`,
     iconSize: [0, 0],
     iconAnchor: [0, 0],
@@ -1785,16 +1787,16 @@ function updateWeatherWidget() {
   el.innerHTML = `${desc} &nbsp;💨 ${wind.toFixed(0)} m/s &nbsp;👁 ${visStr} &nbsp;<span style="color:${col}">drone ${Math.round(fc*100)}%</span> &nbsp;<span style="color:${gcol}">ground ${Math.round(gfc*100)}%</span>`;
 }
 
-// ── local time clock (UTC+3, Donetsk/Zaporizhzhia area) ──────
+// ── local time clock (UTC+2) ──────
 function updateClock() {
   const el = document.getElementById('clock-widget');
   if (!el) return;
   const now = new Date();
-  const utc3 = new Date(now.getTime() + 3 * 3600000);
+  const utc3 = new Date(now.getTime() + 2 * 3600000);
   const hh = String(utc3.getUTCHours()).padStart(2, '0');
   const mm = String(utc3.getUTCMinutes()).padStart(2, '0');
   const ss = String(utc3.getUTCSeconds()).padStart(2, '0');
-  el.textContent = `🕐 ${hh}:${mm}:${ss} UTC+3`;
+  el.textContent = `🕐 ${hh}:${mm}:${ss} UTC+2`;
 }
 updateClock();
 setInterval(updateClock, 1000);
@@ -7352,7 +7354,7 @@ function fbPushMySide() {
         hp: m._hp != null ? m._hp : null,
         mangalHp: m._mangalHp != null ? m._mangalHp : null,
         hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone, mor: m._mor != null ? Math.round(m._mor) : null, brk: !!m._broken, sur: m._surrendered ? 1 : 0,
-        parts: partsToStr(m), fire: !!m._fire, sq: m._squadOf ?? null, det: m._detail ? 1 : 0,
+        parts: partsToStr(m), fire: !!m._fire, sq: m._squadOf ?? null, det: m._detail ? 1 : 0, ml: m._laid ? 1 : 0,
       };
     }
     var n = Object.keys(updates).length;
@@ -7389,7 +7391,7 @@ function fbSyncAnyUnit(m) {
     hp: m._hp != null ? m._hp : null,
     mangalHp: m._mangalHp != null ? m._mangalHp : null,
     hdg: m._heading != null ? Math.round(m._heading) : null, tur: m._turretHdg != null ? Math.round(m._turretHdg) : null, prone: !!m._prone, mor: m._mor != null ? Math.round(m._mor) : null, brk: !!m._broken, sur: m._surrendered ? 1 : 0,
-    parts: partsToStr(m), fire: !!m._fire, sq: m._squadOf ?? null, det: m._detail ? 1 : 0,
+    parts: partsToStr(m), fire: !!m._fire, sq: m._squadOf ?? null, det: m._detail ? 1 : 0, ml: m._laid ? 1 : 0,
   }).catch(function() {});
 }
 
@@ -7462,6 +7464,7 @@ function fbApplyUnit(d, byUid, first) {
     existing._prone = !!d.prone;
     if (d.mor != null && (existing._side !== userSide || first)) { existing._mor = d.mor; existing._broken = !!d.brk; existing._surrendered = d.sur ? (existing._surrendered || Date.now()) : 0; }
     existing._squadOf = d.sq ?? null;
+    if (existing._role === 'mortar' && d.ml != null && !!d.ml !== !!existing._laid) { existing._laid = !!d.ml; try { existing.setIcon(existing.options.icon); } catch (e) {} }
     if (d.det && !existing._detail) { existing._detail = true; existing._stock16 = true; try { existing.setIcon(existing.options.icon); } catch (e) {} }
     if (d.parts) partsFromStr(existing, d.parts);
     if (VEHICLE_GUN[existing._role]) {
@@ -7485,6 +7488,7 @@ function fbApplyUnit(d, byUid, first) {
     if (d.mangalHp != null) { m2._mangalHp = d.mangalHp; m2.setIcon(soldierIcon(m2._side, m2._count, m2._role, m2._mangalHp)); }
     if (d.parts) partsFromStr(m2, d.parts);
     if (d.sq) m2._squadOf = d.sq;
+    if (d.ml) { m2._laid = true; try { m2.setIcon(m2.options.icon); } catch (e) {} }
     if (d.det) { m2._detail = true; m2._stock16 = true; try { m2.setIcon(m2.options.icon); } catch (e) {} }
     if (d.mor != null) { m2._mor = d.mor; m2._broken = !!d.brk; m2._surrendered = d.sur ? Date.now() : 0; }
     if (d.hdg != null) { m2._heading = d.hdg; m2._turretHdg = d.tur ?? d.hdg; applyUnitOrientation(m2); }
@@ -7666,7 +7670,7 @@ function openFBConfig() {
   document.body.appendChild(panel);
 }
 
-const VERSION = '2026-11-29-CREW20';
+const VERSION = '2026-11-30-RANKS21';
   const GLOBAL_RESET_TS = 1795874315875; window.GLOBAL_RESET_TS_V = GLOBAL_RESET_TS; // force all sessions to reset on this push (2026-11-28: red side had 778 duplicated units)
   const SPAWN_KEY = '2026-09-16-v21'; // change to force a new unit layout
   let _spawnUidCounter = -1; // >=0 during seeded spawn; -1 = normal random UIDs
@@ -7925,7 +7929,7 @@ function saveState(force) {
       fortLevel: m._fortLevel ?? 0,
       fortDamage: m._fortDamage ?? 0,
       heading: m._heading ?? null, turretHdg: m._turretHdg ?? null,
-      parts: partsToStr(m), fire: m._fire ?? null, repair: m._repair ?? null, squadOf: m._squadOf ?? null, det: m._detail ? 1 : 0,
+      parts: partsToStr(m), fire: m._fire ?? null, repair: m._repair ?? null, squadOf: m._squadOf ?? null, det: m._detail ? 1 : 0, laid: m._laid ? 1 : 0,
       mangalHp: m._mangalHp ?? null, ammoType: m._ammoType ?? null,
       supplyType: m._supply?.type ?? null,
       supplyArrivesAt: m._supply?.arrivesAt ?? null,
@@ -8029,6 +8033,7 @@ function loadSavedState() {
       if (u.heading != null) { m._heading = u.heading; m._turretHdg = u.turretHdg ?? u.heading; }
       if (u.parts) partsFromStr(m, u.parts);
       if (u.squadOf) m._squadOf = u.squadOf;
+      if (u.laid) { m._laid = true; try { m.setIcon(m.options.icon); } catch (e) {} }
       if (u.det) { m._detail = true; m._stock16 = true; try { m.setIcon(m.options.icon); } catch (e) {} }
       if (u.fire) m._fire = u.fire;
       if (u.repair) m._repair = u.repair;
@@ -8456,9 +8461,8 @@ async function main() {
         const [_alat, _alng] = markerPos(_anchor);
         for (const vRole of ['tank','ifv','apc']) {
           if (allMarkers.some(m => m._side === side && m._role === vRole)) continue;
-          const _ep = [_alat + (Math.random()-0.5)*0.005,
-                       _alng + (Math.random()-0.5)*0.005];
-          createMarker(window.vehSpawnSpot ? vehSpawnSpot(_ep) : _ep, side, 1, vRole);
+          const _ep = window.rearSpot ? window.rearSpot(side, vRole) : [_alat + (Math.random()-0.5)*0.005, _alng + (Math.random()-0.5)*0.005];
+          createMarker(window.rearSpot ? _ep : window.vehSpawnSpot ? vehSpawnSpot(_ep) : _ep, side, 2, vRole);
           console.log('[CDM] ensureVehicles spawned', vRole, side, _ep);
         }
       }
@@ -10666,10 +10670,10 @@ function rvDrawTile(c, coords, dpr) {
 function rvAddImpact(latlng, type, rec) {
   // crater radius (m), radius trees can come down in (m), chance for a tree right at the burst (less further out):
   // a heavy shell fells a handful of trees, not the whole stand; an AP shot only now and then fells one
-  const [r, kill, pk] = { shell: [6, 9, .65], mortar: [4, 6, .55], fpv: [1.8, 3, .4], tank: [3, 5, .5], ap: [0, 3.2, .3] }[type] ?? [4, 5, .5];
+  const [r, kill, pk] = { shell: [6, 9, .65], mortar: [4, 6, .55], fpv: [1.8, 3, .4], tank: [3, 5, .5], ap: [0, 3.2, .3], crush: [0, 2.6, .95], crushl: [0, 2.1, .7] }[type] ?? [4, 5, .5];
   RV.impacts.push(rec ?? { lat: latlng.lat, lng: latlng.lng, r, kill, p: pk, sd: (Math.random() * 1e9) | 0 });
   if (!rec) try { window.onRvImpact?.(RV.impacts[RV.impacts.length - 1]); } catch (e) {}
-  if (RV.impacts.length > 500) RV.impacts.shift();
+  if (RV.impacts.length > 2500) RV.impacts.shift();
   if (!map.hasLayer(realisticLayer)) return;
   for (const key in realisticLayer._tiles) {
     const t = realisticLayer._tiles[key], c = t.el, co = t.coords;
@@ -13433,6 +13437,36 @@ setInterval(tick, 200);
   .soldier-marker.u-wirex .u-f:nth-child(2n) { animation-delay: -.22s; }
   @keyframes uWire { 0% { translate: -7% 0; } 100% { translate: 7% 4%; } }
   .soldier-marker.u-wirex .u-form { filter: brightness(.85); }
+  /* deployment points: the panel, a point's own panel and the flag on the map */
+  #dpl-panel, .dpl-point { position: fixed; z-index: 9600; top: 64px; right: 66px; width: 392px; max-height: calc(100vh - 96px); overflow: auto; padding: 12px 14px 14px; border-radius: 12px;
+    background: var(--ui-bg, rgba(16,19,24,.95)); border: 1px solid var(--ui-line2, rgba(255,255,255,.14)); box-shadow: 0 12px 34px rgba(0,0,0,.55); color: var(--ui-text, #e6e8eb); font: 500 12px/1.4 var(--ui-font, system-ui); }
+  .dpl-point { width: 300px; }
+  .dpl-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .dpl-h b { font: 700 12px/1.2 var(--ui-font, system-ui); letter-spacing: .07em; text-transform: uppercase; color: var(--ui-acc, #e5b440); }
+  .dpl-x { background: none; border: 0; color: var(--ui-dim, #9aa3ad); font-size: 19px; line-height: 1; cursor: pointer; padding: 0 2px; }
+  .dpl-x:hover { color: #fff; }
+  .dpl-sub { color: var(--ui-dim, #9aa3ad); font-size: 11.5px; margin-bottom: 10px; }
+  .dpl-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .dpl-card { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px 7px; border-radius: 9px; cursor: pointer; color: inherit; font: inherit;
+    background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09); border-top: 3px solid var(--c); transition: background .12s, transform .12s; }
+  .dpl-card:hover:not([disabled]) { background: rgba(255,255,255,.1); transform: translateY(-1px); }
+  .dpl-card[disabled] { opacity: .42; cursor: not-allowed; }
+  .dpl-card .u-sym { display: block !important; position: static !important; transform: none !important; width: 44px; height: 30px; background-size: contain; background-repeat: no-repeat; background-position: center; margin-bottom: 2px; }
+  .dpl-n { font: 700 11.5px/1.2 var(--ui-font, system-ui); }
+  .dpl-c { font-size: 10.5px; color: var(--ui-dim, #9aa3ad); font-variant-numeric: tabular-nums; }
+  .dpl-t { font-size: 10px; color: #8fd19e; }
+  .dpl-sec { margin: 12px 0 5px; font: 700 10.5px/1 var(--ui-font, system-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--ui-dim, #9aa3ad); }
+  .dpl-row { display: flex; align-items: center; gap: 7px; padding: 5px 2px; border-top: 1px solid rgba(255,255,255,.06); }
+  .dpl-row i { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+  .dpl-row span { flex: 1; font-weight: 600; } .dpl-row em { font-style: normal; color: var(--ui-dim, #9aa3ad); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .dpl-row button, .dpl-btns button { border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: #fff; border-radius: 6px; padding: 3px 8px; font: 600 11px/1.3 var(--ui-font, system-ui); cursor: pointer; }
+  .dpl-row button:hover, .dpl-btns button:hover { background: rgba(255,255,255,.14); }
+  .dpl-row button.rm, .dpl-btns button.rm { border-color: rgba(239,83,80,.5); color: #ffb4b0; }
+  .dpl-kv { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; } .dpl-kv span { color: var(--ui-dim, #9aa3ad); } .dpl-kv em { font-style: normal; font-variant-numeric: tabular-nums; }
+  .dpl-btns { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
+  .dpl-mk { position: absolute; left: -4px; top: -27px; display: flex; align-items: flex-end; pointer-events: auto; filter: drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
+  .dpl-mk svg { width: 20px; height: 26px; }
+  .dpl-mk b { margin: 0 0 13px -4px; padding: 1px 4px; border-radius: 3px; background: rgba(10,12,16,.85); border: 1px solid var(--c); color: #fff; font: 700 9.5px/1.2 var(--ui-font, system-ui); }
   /* a timed job: a bar under the unit with what is being done and the seconds left */
   .u-prog { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); width: max-content; min-width: 96px; max-width: 220px; height: 15px; border-radius: 4px; overflow: hidden; pointer-events: none; z-index: 4;
     background: rgba(14,17,21,.82); box-shadow: 0 0 0 1px rgba(0,0,0,.6), 0 2px 6px rgba(0,0,0,.45); }
@@ -15174,9 +15208,9 @@ function symSvg(role, side, multi) {
 function symLabel(m) {
   const el = m.getElement?.()?.querySelector('.u-nm'); if (!el) return;
   const cap = VEHICLE_ARMOR[m._role]?.passengers ?? 0, pax = m._passengers?.reduce((t, p) => t + (p.count ?? 0), 0) ?? 0;
-  const txt = `${_unitShortName(m._role, m._side)} (${cap ? `${m._count + pax}/${m._count + cap}` : m._count})`;
+  const txt = `${m._detail ? (GCREW[m._role] ? 'Gunners' : 'Crewmen') : _unitShortName(m._role, m._side)} (${cap ? `${m._count + pax}/${m._count + cap}` : m._count})`;
   if (el.textContent !== txt) el.textContent = txt;
-  el.parentElement?.querySelector('.u-sym')?.classList.toggle('multi', m._role === 'infantry' && m._count > 1);
+  el.parentElement?.querySelector('.u-sym')?.classList.toggle('multi', (m._role === 'infantry' || !!m._detail) && m._count > 1);
 }
 { const base = meters; meters = function (m) { base(m); symLabel(m); }; }
 
@@ -16142,7 +16176,7 @@ function worldPut(kind, key, rec) {
   } else {
     const L0 = WORLD.local;
     if (kind === 'bld') L0.bld[key] = { d: rec.d, f: rec.f || 0, h: rec.h ?? [], ts: rec.ts ?? Date.now() };
-    else { L0[kind].push({ ...rec, ts: rec.ts ?? Date.now() }); const cap = { trk: 900, imp: 600, wrk: 60 }[kind]; if (L0[kind].length > cap) L0[kind].splice(0, L0[kind].length - cap); }
+    else { L0[kind].push({ ...rec, ts: rec.ts ?? Date.now() }); const cap = { trk: 900, imp: 2500, wrk: 60 }[kind]; if (L0[kind].length > cap) L0[kind].splice(0, L0[kind].length - cap); }
     WORLD.dirty = true;
   }
 }
@@ -17773,7 +17807,7 @@ function gunFire(m, ll, n, mode) {
   const old = m._artS, same = old && segMeters([old.lat, old.lng], tgt) < 30;
   const S = m._artS = { lat: tgt[0], lng: tgt[1], n: Math.max(1, Math.min(n, m._ammo)), fired: 0, bias: same ? old.bias : gunAim(m, R), ready: same ? old.ready : false, mode: mode ?? 'ffe', obs: same ? old.obs : null, laid: same && old.laid, t: Date.now() };
   if (!same) { S.laid = false; S.ready = false; }
-  const layMs = S.laid ? 4000 : G.lay * c.lay;
+  const layMs = S.laid ? 4000 : (m._role === 'mortar' && m._laid ? 5000 : G.lay) * c.lay;
   progStart(m, 'art', mode === 'adjust' ? 'Laying the gun — ranging round' : `Laying the gun — ${S.n} round${S.n > 1 ? 's' : ''}`, layMs / TIME_SCALE);
   unitLog(m, `${m._role === 'mortar' ? 'Mortar' : 'Artillery'} mission: ${mode === 'adjust' ? 'ranging for the drone' : `${S.n} round${S.n > 1 ? 's' : ''}`} at ${fmtDist(R)}`);
   S.tmr = setTimeout(() => { S.laid = true; gunShoot(m, S); }, layMs / TIME_SCALE);
@@ -18238,7 +18272,7 @@ _mergeInto = (base => function (root, o) {
     }
     return nm;
   }; }
-{ const base = window.crewKits; window.crewKits = m => { const k = base(m); if (isGun(m) && isDetail(m)) k.detail = true; return k; }; }
+{ const base = window.crewKits; window.crewKits = m => { const k = base(m); if (isDetail(m)) k.detail = true; if (m._role === 'mortar' && !m._laid && !isDetail(m)) k.packed = true; return k; }; }
 // orders: a gunner away from the gun has a rifleman's; the crew at the gun can also fight with its rifles
 const dropEls = (html, sel) => { const t = document.createElement('template'); t.innerHTML = html; t.content.querySelectorAll(sel).forEach(x => x.remove()); return t.innerHTML; };
 { const base = _buildActTab;
@@ -18499,61 +18533,90 @@ function ditchStop(from, to) {
 const climbMs = m => { const n = Math.max(1, aliveSoldiers(m).filter(s => !s.away).length || m._count || 1);
   return (Math.min(48, 18 + 3.5 * (n - 1)) * (m._role === 'mortar' ? 1.4 : 1) * ((m._stamina ?? 1) < .3 ? 1.3 : 1)) * 1000 / TIME_SCALE; };
 window._ditchFoot = m => !!m && isFoot(m) && !VEHICLE_GUN[m._role];
-// route movement: leaving the cut, they stop and climb out first; at a wire obstacle they stop and work their way through
+// route movement: over the parapet (a little), down into the cut (3-4 s), out of it (long), through wire (long).
+// Shooting halts those timers without losing what is done — except on the parapet, where it means starting over.
 function wireCross(a, b) {
   for (const f of _fortEdges().inSegBox(a, b)) { if (f.type !== 'wire') continue; if (_seg2xT(a[1], a[0], b[1], b[0], f.cx, f.cy, f.dx, f.dy) !== null) return true; }
   return false;
 }
+const PARA = 5.5;                                                      // the spoil bank: up to 5.5 m either side of the line
+function ditchLevel(p) { const d = ditchNear(p, PARA); return !d ? 0 : d.d <= DITCH_HALF ? 2 : 1; }
 const wireMs = m => { const n = Math.max(1, aliveSoldiers(m).filter(s => !s.away).length || m._count || 1);
   return Math.min(75, 30 + 5 * (n - 1)) * (m._role === 'mortar' ? 1.3 : 1) * 1000 / TIME_SCALE; };
-function moveHold(m, st, kind, b) {
-  st.seg = b.seg; st.t = b.t; m.setLatLng(b.p);
-  const ms = kind === 'wire' ? wireMs(m) : climbMs(m); st._holdUntil = Date.now() + ms; st._holdKind = kind;
-  progStart(m, kind, kind === 'wire' ? 'Getting through the wire' : 'Climbing out of the ditch', ms);
-  unitLog(m, kind === 'wire' ? `At the wire — working a way through (~${Math.round(ms * TIME_SCALE / 1000)} s)` : `Climbing out of the anti-tank ditch (~${Math.round(ms * TIME_SCALE / 1000)} s)`);
+const HOLD = { pup: ['Climbing onto the parapet', 'ON THE PARAPET', true], pdown: ['Down off the parapet', 'ON THE PARAPET', true], down: ['Getting down into the ditch', 'GETTING DOWN', false],
+  ditch: ['Climbing out of the ditch', 'CLIMBING OUT', false], wire: ['Getting through the wire', 'AT THE WIRE', false], pack: ['Packing the mortar', 'PACKING', false] };
+function holdMs(m, k) {
+  const mf = m._role === 'mortar' ? 1.3 : 1;
+  if (k === 'wire') return wireMs(m); if (k === 'ditch') return climbMs(m); if (k === 'pack') return 20000 / TIME_SCALE;
+  return ({ pup: 2500, pdown: 2000, down: 3500 }[k] ?? 2000) * mf / TIME_SCALE;
 }
+function transKind(a, b) { return b > a ? (b === 2 ? 'down' : 'pup') : (a === 2 ? 'ditch' : 'pdown'); }
+function firingNow(m) {
+  if (activeFights.has(m)) return true;
+  for (const f of activeFights.values()) if (f?.defender === m) return true;
+  return manualCtl?.unit === m && (manualCtl.firing || performance.now() - (manualCtl._fa?.last ?? -1e9) < 400);
+}
+// advance a hold by the time since it was last looked at; true once it is done
+function holdTick(m, H) {
+  const now = Date.now(), dt = Math.min(500, Math.max(0, now - (H.at ?? now))); H.at = now;
+  const fire = firingNow(m);
+  if (fire && HOLD[H.kind]?.[2]) H.left = H.total; else if (!fire) H.left -= dt;
+  H.paused = fire;
+  const P = PROG.get(m)?.get(H.kind);
+  if (P) { P.ms = H.total; P.t0 = now - (H.total - Math.max(0, H.left)); P.label = HOLD[H.kind][0] + (fire ? (HOLD[H.kind][2] ? ' — back down (firing)' : ' — halted (firing)') : ''); }
+  return H.left <= 0;
+}
+function holdStart(m, k) {
+  const ms = holdMs(m, k), H = { kind: k, total: ms, left: ms, at: Date.now() };
+  progStart(m, k, HOLD[k][0], ms);
+  if (k === 'ditch' || k === 'wire') unitLog(m, `${HOLD[k][0]} (~${Math.round(ms * TIME_SCALE / 1000)} s)`);
+  return H;
+}
+function holdDone(m, k) {
+  progEnd(m, k);
+  if (k === 'ditch') unitLog(m, 'Out of the ditch'); else if (k === 'wire') unitLog(m, 'Through the wire');
+  else if (k === 'pack') { m._laid = false; try { crewIcon(m); } catch (e) {} unitLog(m, 'Mortar packed — moving off'); fbSyncUnit(m); }
+}
+window._routeHold = (m, k) => { const st = movingMarkers.get(m); if (!st) return; st._hold = holdStart(m, k); st._holdUntil = Number.MAX_SAFE_INTEGER; };
 { const base = _footMoveStep;
   _footMoveStep = function (dtS) {
-    const pre = new Map(), now = Date.now();
+    const pre = new Map();
     for (const [m, st] of movingMarkers) {
       if (!window._ditchFoot(m) || (typeof vehDriving === 'function' && vehDriving(m))) continue;
-      if (st._holdUntil) {
-        if (now < st._holdUntil) continue;
-        const k = st._holdKind ?? 'ditch'; st._holdUntil = 0; st._holdKind = null; progEnd(m, k);
-        if (k === 'wire') { st._wireOK = true; unitLog(m, 'Through the wire'); } else { st._climbed = true; unitLog(m, 'Out of the ditch'); }
+      if (st._hold) {
+        if (!holdTick(m, st._hold)) continue;
+        const k = st._hold.kind; st._hold = null; st._holdUntil = 0; holdDone(m, k); if (k !== 'pack') st._ok = k;
       }
-      const p = markerPos(m), inNow = !!ditchNear(p, DITCH_HALF);
-      if (!inNow) st._climbed = false;
-      pre.set(m, { p, seg: st.seg, t: st.t, inNow });
+      const p = markerPos(m);
+      pre.set(m, { p, seg: st.seg, t: st.t, lvl: ditchLevel(p) });
     }
     const r = base.apply(this, arguments);
     for (const [m, b] of pre) {
       const st = movingMarkers.get(m); if (!st) continue;
       const q = markerPos(m);
-      if (wireCross(b.p, q)) { if (!st._wireOK) { moveHold(m, st, 'wire', b); continue; } st._wireOK = false; }
-      if (!b.inNow || st._climbed || ditchNear(q, DITCH_HALF)) continue;
-      moveHold(m, st, 'ditch', b);
+      let k = wireCross(b.p, q) ? 'wire' : null;
+      if (!k) { const lv = ditchLevel(q); if (lv !== b.lvl) k = transKind(b.lvl, lv); }
+      if (!k) continue;
+      if (st._ok === k) { st._ok = null; continue; }
+      st.seg = b.seg; st.t = b.t; m.setLatLng(b.p);
+      st._hold = holdStart(m, k); st._holdUntil = Number.MAX_SAFE_INTEGER;
     }
     return r;
   }; }
-{ const base = clearRoute; clearRoute = function (m) { const st = movingMarkers.get(m); if (st?._holdUntil) progEnd(m, st._holdKind ?? 'ditch'); return base.apply(this, arguments); }; }
-// manual control on foot: into a ditch freely, out of it only after the climb; through wire only after working through it
+{ const base = clearRoute; clearRoute = function (m) { const st = movingMarkers.get(m); if (st?._hold) progEnd(m, st._hold.kind); return base.apply(this, arguments); }; }
+// manual control on foot: the same, while you keep pressing that way (a pause of a few seconds and it starts over)
 { const base = _mcPassable;
   _mcPassable = function (m, from, to) {
     if (!manualCtl || !window._ditchFoot(m)) return base.apply(this, arguments);
-    const now = Date.now(), inNow = !!ditchNear(from, DITCH_HALF), inNext = !!ditchNear(to, DITCH_HALF), wx = wireCross(from, to);
-    if (wx) {
-      m._wireTry = now;
-      if (!m._wireT) { m._wireT = now + wireMs(m); progStart(m, 'wire', 'Getting through the wire', m._wireT - now); }
-      if (now < m._wireT) return { ok: false, why: 'Getting through the wire…' };
-    } else if (m._wireT && now - (m._wireTry ?? 0) > 1500) { m._wireT = 0; progEnd(m, 'wire'); }
-    if (inNow && !inNext) {
-      if (!m._climbT) { m._climbT = now + climbMs(m); progStart(m, 'ditch', 'Climbing out of the ditch', m._climbT - now); }
-      if (now < m._climbT) return { ok: false, why: 'Climbing out of the ditch…' };
-    } else if (m._climbT && inNext) { m._climbT = 0; progEnd(m, 'ditch'); }
+    const now = Date.now(), lf = ditchLevel(from), lt = ditchLevel(to);
+    const k = wireCross(from, to) ? 'wire' : lf !== lt ? transKind(lf, lt) : null;
+    if (k) {
+      if (!m._mh || m._mh.kind !== k) { if (m._mh) progEnd(m, m._mh.kind); m._mh = holdStart(m, k); }
+      m._mh.try = now;
+      if (!holdTick(m, m._mh)) return { ok: false, why: HOLD[k][0] + '…' };
+      const done = m._mh.kind; m._mh = null; holdDone(m, done);
+    } else if (m._mh && now - (m._mh.try ?? 0) > 4000) { progEnd(m, m._mh.kind); m._mh = null; }
     const r = base.apply(this, arguments);
-    if (r.ok && wx) { m._wireT = 0; progEnd(m, 'wire'); }
-    if (r.ok && inNow && !inNext) { m._climbT = 0; progEnd(m, 'ditch'); }
     const ob = _segObstacle(from, to);
     if (r.ok && (ob === 'ditches' || ob === 'wire')) { const om = obstacleSpeedMult(ob, _mvRole(m)) || 1; manualCtl.slowUntil = 0; r.mult = (r.mult ?? 1) / om; }
     return r;
@@ -18562,9 +18625,6 @@ function moveHold(m, st, kind, b) {
 { const base = unitState;
   unitState = function (m, now, moving) {
     const st = movingMarkers.get(m);
-    if (st?._holdUntil > Date.now()) return [`${st._holdKind === 'wire' ? 'AT THE WIRE' : 'CLIMBING OUT'} · ${Math.ceil((st._holdUntil - Date.now()) / 1000)} s`, 's-warn'];
-    if (manualCtl?.unit === m && m._wireT > Date.now()) return [`AT THE WIRE · ${Math.ceil((m._wireT - Date.now()) / 1000)} s`, 's-warn'];
-    if (manualCtl?.unit === m && m._climbT > Date.now()) return [`CLIMBING OUT · ${Math.ceil((m._climbT - Date.now()) / 1000)} s`, 's-warn'];
     const r = base.apply(this, arguments);
     if (!moving && /^(READY|PRONE|HOLDING)$/.test(r[0]) && inDitchU(m)) return ['IN THE DITCH', 's-ok'];
     return r;
@@ -19019,11 +19079,11 @@ setInterval(() => {
     if (m._removed || !window._ditchFoot(m)) continue;
     const sm = m.getElement?.()?.querySelector('.soldier-marker'); if (!sm) continue;
     const st = movingMarkers.get(m);
-    const hk = st?._holdUntil > now ? (st._holdKind ?? 'ditch') : manualCtl?.unit === m ? (m._wireT > now ? 'wire' : m._climbT > now ? 'ditch' : null) : null;
+    const hk = (st?._hold ?? (manualCtl?.unit === m ? m._mh : null))?.kind ?? null;
     const inD = inDitchU(m);
     if (inD && !m._wasInD && hk !== 'ditch') { sm.classList.add('u-vault'); setTimeout(() => sm.classList.remove('u-vault'), 750); }
     m._wasInD = inD;
-    sm.classList.toggle('u-ditch', inD); sm.classList.toggle('u-climb', hk === 'ditch'); sm.classList.toggle('u-wirex', hk === 'wire');
+    sm.classList.toggle('u-ditch', inD); sm.classList.toggle('u-climb', hk === 'ditch' || hk === 'pup' || hk === 'pdown' || hk === 'down'); sm.classList.toggle('u-wirex', hk === 'wire');
   }
 }, 250);
 // the status line on the unit card follows what the unit is doing (moving, at the wire, climbing out, in the ditch…)
@@ -19032,6 +19092,177 @@ setInterval(() => {
   const el = document.querySelector('#unit-panel .hu-state'); if (!el) return;
   try { const [t, c] = unitState(m, Date.now(), movingMarkers.has(m)); if (el.textContent !== t) { el.textContent = t; el.className = 'hu-state ' + (c ?? ''); } } catch (e) {}
 }, 1000);
+
+// ═══ RANKS21 — the card and the figures follow the obstacle timers above ═══
+{ const base = unitState;
+  unitState = function (m, now, moving) {
+    const H = movingMarkers.get(m)?._hold ?? (manualCtl?.unit === m ? m._mh : null);
+    if (H && HOLD[H.kind]) return [`${HOLD[H.kind][1]} · ${Math.max(0, Math.ceil(H.left / 1000))} s${H.paused ? ' · firing' : ''}`, 's-warn'];
+    return base.apply(this, arguments);
+  }; }
+
+// ═══ squads are no longer regrouped: teams that split off stay their own units (no button, nothing automatic on arrival) ═══
+_onUnitArrived = function (m) { if (m) m._arrivedAt = Date.now(); };
+
+// ═══ vehicles at the start of a game: at the far rear of each side (near the map edge behind its lines), driver and gunner ═══
+window.rearSpot = (side, role) => {
+  const E = edgeFor(side), sg = side === 'blue' ? 1 : -1, lat0 = E.in[0], lng0 = E.in[1];
+  const lat = lat0 - sg * 200 / 111320, lateral = { tank: -90, ifv: 0, apc: 90 }[role] ?? 0;
+  let p = [lat, lng0 + lateral / (111320 * Math.cos(lat * D2R))];
+  if (!pointInBoundary(p[0], p[1])) p = E.in;
+  return vehSpawnSpot(p);
+};
+
+// vehicles that were spawned with a single crewman (an old spawn bug — no crewman of theirs was ever lost) get their second seat
+setInterval(() => {
+  for (const v of allMarkers) {
+    if (!(v._role === 'tank' || v._role === 'ifv' || v._role === 'apc') || v._removed || !(v._side === userSide || _adminAuthed) || v._soldiers?.length !== 1 || !v._soldiers[0].alive) continue;
+    const have = v._soldiers[0].role, add = have === 'gunner' ? 'driver' : 'gunner';
+    v._soldiers.push({ id: 1, role: add, alive: true, ammo: 0 }); v._count = 2; _syncImmobilized(v); fbSyncAnyUnit(v);
+    unitLog(v, `Crew complete — ${add} on board`);
+  }
+}, 2500);
+// ═══ heavy tracked vehicles push through treelines and knock the trees down: a tank flattens what is in front of it,
+// an IFV most of it. The woods it has gone through are open after it (for everything that follows). ═══
+setInterval(() => {
+  for (const v of allMarkers) {
+    if ((v._role !== 'tank' && v._role !== 'ifv') || v._removed || !(v._side === userSide || _adminAuthed)) continue;
+    const going = movingMarkers.has(v) || (manualCtl?.unit === v && Math.abs(manualCtl.v ?? 0) > .5) || (COAST.get(v)?.v ?? 0) > .5;
+    if (!going) continue;
+    const M = GFX.model(v._role, v._side), h = (v._heading ?? 0) * D2R, p = markerPos(v), half = (M?.L ?? 6.5) / 2;
+    const front = llAdd(p, Math.cos(h) * half, Math.sin(h) * half);
+    if (terrainAt(front) !== 'forest' || woodsCleared(front) > .85) continue;
+    if (v._crushAt && segMeters(v._crushAt, front) < 2.5) continue;
+    v._crushAt = front;
+    try { rvAddImpact(L.latLng(front[0], front[1]), v._role === 'tank' ? 'crush' : 'crushl'); } catch (e) {}
+    if (Date.now() - (v._crushLog ?? 0) > 15000) { v._crushLog = Date.now(); unitLog(v, 'Pushing through the treeline — trees going down'); }
+  }
+}, 250);
+
+// ═══ supplies are fetched only by vehicles now (the on-foot "fetch supplies" order is gone); no regroup order ═══
+{ const base = _buildActTab;
+  _buildActTab = function (m, now, moving) {
+    let h = base.apply(this, arguments);
+    try {
+      h = dropButtons(h, /_pa\('(sup-fetch|regroup)'\)/);
+      if (m._role === 'mortar' && !m._detail && (m._side === userSide || _adminAuthed)) {
+        const busy = PROG.get(m)?.has('mor');
+        h += m._laid ? _pb('Pack the mortar — ready to move off (20 s)', '⇩', 'tac', "_pa('mor-pack')", busy || moving)
+          : _pb('Lay the mortar — base plate, bipod, sight (40 s); the first round then goes in seconds', '⇧', 'tac', "_pa('mor-lay')", busy || moving);
+        h += `<div class="pb-note">${m._laid ? 'Laid — a fire mission starts in a few seconds' : 'Packed — laying it first adds ~20 s to a fire mission'}</div>`;
+      }
+    } catch (e) { console.warn('panel20', e); }
+    return h;
+  }; }
+
+// ═══ the mortar is packed (carried) or laid (base plate down, bipod, sight). Laid, the first round goes in seconds;
+// packed, the crew lays it first. It is laid once it has fired; moving off packs it (20 s). ═══
+Object.assign(ORD, { 'mor-lay': ['aim', 'Lay mortar', ''], 'mor-pack': ['crate', 'Pack mortar', ''] });
+function morJob(m, lay) {
+  if (!m || PROG.get(m)?.has('mor')) return;
+  if (movingMarkers.has(m)) clearRoute(m);
+  const ms = (lay ? 40000 * (gunCrew(m).lay ?? 1) : 20000) / TIME_SCALE;
+  progStart(m, 'mor', lay ? 'Laying the mortar' : 'Packing the mortar', ms);
+  m._morT = setTimeout(() => {
+    m._morT = 0; progEnd(m, 'mor'); if (m._removed || !allMarkers.includes(m)) return;
+    m._laid = lay; try { crewIcon(m); } catch (e) {}
+    unitLog(m, lay ? 'Mortar laid — ready to fire' : 'Mortar packed — ready to move');
+    fbSyncUnit(m); if (activePanel === m) renderPanel();
+  }, ms);
+  if (activePanel === m) renderPanel();
+}
+{ const base = window._pa;
+  window._pa = function (a) {
+    if (a === 'mor-lay') { morJob(activePanel, true); return; }
+    if (a === 'mor-pack') { morJob(activePanel, false); return; }
+    if (a === 'sup-fetch' || a === 'regroup') return;
+    return base.apply(this, arguments);
+  }; }
+{ const base = assignRoute;
+  assignRoute = function (m) {
+    if (m?._morT) { clearTimeout(m._morT); m._morT = 0; progEnd(m, 'mor'); unitLog(m, 'Stopped working on the mortar to move'); }
+    const r = base.apply(this, arguments);
+    if (m?._role === 'mortar' && m._laid && !m._detail && movingMarkers.has(m)) window._routeHold(m, 'pack');
+    return r;
+  }; }
+gunShoot = (base => function (m) { if (m?._role === 'mortar' && !m._laid) { m._laid = true; try { crewIcon(m); } catch (e) {} } return base.apply(this, arguments); })(gunShoot);
+{ const base = uxRecord; uxRecord = m => Object.assign(base(m), m._role === 'mortar' ? { ml: m._laid ? 1 : 0 } : {}); }
+{ const base = uxApply; uxApply = function (m, x, own) { const r = base.apply(this, arguments); if (x.ml != null && m._role === 'mortar') { m._laid = !!x.ml; try { crewIcon(m); } catch (e) {} } return r; }; }
+GFX.ux.uxRecord = uxRecord; GFX.ux.uxApply = uxApply;
+
+// ═══ the casualty count survives leaving and rejoining (kept per game, in this browser) ═══
+{ const KEY = () => 'cas_' + (window.GLOBAL_RESET_TS_V ?? 0); let loaded = false;
+  const iv = setInterval(() => {
+    if (!userSide && !_adminAuthed) return; clearInterval(iv);
+    try { const s = JSON.parse(localStorage.getItem(KEY()) || 'null'); if (s) for (const sd of ['blue', 'red']) for (const k of ['own', 'enemyKnown']) _casualties[sd][k] = Math.max(_casualties[sd][k] ?? 0, s[sd]?.[k] ?? 0); } catch (e) {}
+    loaded = true; try { _refreshCasBox(); } catch (e) {}
+  }, 500);
+  _refreshCasBox = (base => function () { const r = base.apply(this, arguments); if (loaded) try { localStorage.setItem(KEY(), JSON.stringify(_casualties)); } catch (e) {} return r; })(_refreshCasBox);
+}
+
+// ═══ deployment points: a proper panel — each type with its symbol, how many points it has, what arrives there and
+// how often; your points listed (show / remove); placing shows the point under the cursor until you click ═══
+const DPL = { el: null, ghost: null };
+const dplRoles = ['infantry', 'fpv', 'mavic', 'mortar', 'artillery', 'tank', 'ifv', 'apc'];
+const dplName = r => ROLES[r]?.label ?? (r === 'all' ? 'All types' : r);
+function dplClose() { DPL.el?.remove(); DPL.el = null; }
+function dplGhostOff() { if (DPL.ghost) { try { map.removeLayer(DPL.ghost); } catch (e) {} DPL.ghost = null; } }
+depPointIcon = function (side, role) {
+  const col = DEP_ROLE_COLORS[role] ?? (side === 'blue' ? '#42a5f5' : '#ef5350');
+  return L.divIcon({ className: '', iconSize: [0, 0], iconAnchor: [0, 0],
+    html: `<div class="dpl-mk s-${side}" style="--c:${col}"><svg viewBox="0 0 20 26"><path d="M3 25V2" stroke="#111" stroke-width="2.4"/><path d="M3 25V2" stroke="#e8e8e8" stroke-width="1.2"/><path d="M4 3h12l-3 4 3 4H4z" fill="${col}" stroke="#111" stroke-width="1"/></svg><b>${DEP_ROLE_LABELS[role] ?? '⚑'}</b></div>` });
+};
+for (const d of deploymentPoints) try { d.marker.setIcon(depPointIcon(d.side, d.role)); } catch (e) {}
+function dplRender() {
+  const el = DPL.el; if (!el) return;
+  const mine = deploymentPoints.filter(d => d.side === userSide);
+  el.innerHTML = `<div class="dpl-h"><b>Deployment points</b><button class="dpl-x" title="Close">×</button></div>
+    <div class="dpl-sub">Reinforcements of each type arrive at its point. Pick a type, then click the map behind your lines.</div>
+    <div class="dpl-grid">${dplRoles.map(r => { const n = mine.filter(d => d.role === r).length, full = n >= DEP_MAX_PER_TYPE, iv = Math.round((TDP_SPAWN_INTERVAL_MS[r] ?? 3e5) / 60000), k = TDP_SPAWN_COUNT[r] ?? 1;
+      return `<button class="dpl-card${full ? ' full' : ''}" data-r="${r}"${full ? ' disabled' : ''} style="--c:${DEP_ROLE_COLORS[r] ?? '#42a5f5'}"><span class="u-sym r-${r} s-${userSide}"></span><span class="dpl-n">${dplName(r)}</span><span class="dpl-c">${n} / ${DEP_MAX_PER_TYPE}${full ? ' · full' : ''}</span><span class="dpl-t">+${k} every ${iv} min</span></button>`; }).join('')}</div>
+    ${mine.length ? `<div class="dpl-sec">Your points</div><div class="dpl-list">${mine.map(d => { const i = deploymentPoints.indexOf(d), ms = d._nextSpawnAt ? Math.max(0, d._nextSpawnAt - Date.now()) : 0;
+      return `<div class="dpl-row" data-i="${i}"><i style="background:${DEP_ROLE_COLORS[d.role] ?? '#42a5f5'}"></i><span>${dplName(d.role)}</span><em>${ms ? 'next in ' + fmtEta(ms / 1000) : ''}</em><button data-a="go">Show</button><button data-a="rm" class="rm">Remove</button></div>`; }).join('')}</div>` : ''}`;
+  el.querySelector('.dpl-x').onclick = dplClose;
+  el.querySelectorAll('.dpl-card').forEach(b => b.onclick = () => { if (b.disabled) return; dplClose(); selectDepRole(b.dataset.r); setStatus(`Click the map to place the ${dplName(b.dataset.r).toLowerCase()} deployment point — Esc cancels`); });
+  el.querySelectorAll('.dpl-row button').forEach(b => b.onclick = () => { const i = +b.closest('.dpl-row').dataset.i, d = deploymentPoints[i]; if (!d) return;
+    if (b.dataset.a === 'go') map.setView(d.marker.getLatLng(), Math.max(map.getZoom(), 16)); else { removeDeployPoint(i); dplRender(); } });
+}
+enterPlaceDeployPoint = function () {
+  if (DPL.el) { dplClose(); return; }
+  if (_placingDeployPoint) { _placingDeployPoint = false; document.getElementById('dep-btn')?.classList.remove('ruler-on'); setStatus(''); dplGhostOff(); return; }
+  if (!userSide) return;
+  document.getElementById('dep-picker').style.display = 'none';
+  DPL.el = document.createElement('div'); DPL.el.id = 'dpl-panel'; document.body.appendChild(DPL.el); dplRender();
+};
+setInterval(() => { if (DPL.el) { const t = DPL.el.querySelectorAll('.dpl-row em'); if (t.length) dplRender(); } if (!_placingDeployPoint) dplGhostOff(); }, 1000);
+map.on('mousemove', e => {
+  if (!_placingDeployPoint || !_pendingDeployRole) { dplGhostOff(); return; }
+  if (!DPL.ghost) DPL.ghost = L.marker(e.latlng, { interactive: false, keyboard: false, opacity: .7, zIndexOffset: 900, icon: depPointIcon(userSide, _pendingDeployRole) }).addTo(map)
+    .bindTooltip('Click to place · Esc to cancel', { permanent: true, direction: 'right', offset: [14, -12], className: 'fpv-eta-tip' });
+  else DPL.ghost.setLatLng(e.latlng);
+});
+// a point's own panel, in the same style
+openDeployPanel = function (dp) {
+  closeDeployPanel();
+  const idx = deploymentPoints.indexOf(dp); if (idx < 0) return;
+  const col = DEP_ROLE_COLORS[dp.role] ?? '#42a5f5', own = dp.side === userSide || _adminAuthed;
+  const routeStr = () => dp.moveRoute?.length ? `${dp.moveRoute.length} waypoint${dp.moveRoute.length > 1 ? 's' : ''}` : 'none';
+  const panel = document.createElement('div'); panel.id = 'dep-panel'; panel.className = 'dpl-point';
+  panel.innerHTML = `<div class="dpl-h"><b style="color:${col}">⚑ ${dplName(dp.role)} deployment point</b><button class="dpl-x" title="Close">×</button></div>
+    <div class="dpl-kv"><span>Arrives here</span><em>+${TDP_SPAWN_COUNT[dp.role] ?? 1} every ${Math.round((TDP_SPAWN_INTERVAL_MS[dp.role] ?? 3e5) / 60000)} min</em></div>
+    <div class="dpl-kv"><span>Next</span><em id="dep-panel-reinf">—</em></div>
+    <div class="dpl-kv"><span>Advance route</span><em id="dep-panel-route">${routeStr()}</em></div>
+    ${own ? `<div class="dpl-btns"><button id="dep-draw-btn">Draw route</button><button id="dep-clear-btn">Clear route</button><button id="dep-remove-btn" class="rm">Remove</button></div>` : ''}`;
+  document.body.appendChild(panel);
+  panel.querySelector('.dpl-x').onclick = closeDeployPanel;
+  if (own) {
+    panel.querySelector('#dep-draw-btn').onclick = () => { startDrawDeployRoute(idx); closeDeployPanel(); };
+    panel.querySelector('#dep-clear-btn').onclick = () => { clearDepRoute(idx); panel.querySelector('#dep-panel-route').textContent = routeStr(); };
+    panel.querySelector('#dep-remove-btn').onclick = () => { removeDeployPoint(idx); closeDeployPanel(); };
+  }
+  const upd = () => { const el = document.getElementById('dep-panel-reinf'); if (!el) return; const ms = dp._nextSpawnAt ? Math.max(0, dp._nextSpawnAt - Date.now()) : 0; el.textContent = ms ? `in ${fmtEta(ms / 1000)}` : 'waiting'; };
+  upd(); _depPanelTimer = setInterval(upd, 1000);
+};
 })();
 
 </script>
